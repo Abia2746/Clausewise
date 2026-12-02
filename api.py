@@ -32,7 +32,7 @@ from clausewise.repository import (
     log_event,
     portfolio_summary,
     record_usage,
-    usage_this_period,
+    quota_decision_for,
 )
 from clausewise.security import RateLimiter
 from clausewise.standards import STANDARD_INDEX
@@ -179,12 +179,12 @@ def usage(principal: tuple[Tenant, ApiKey] = Depends(_tenant_and_key)) -> UsageR
 
     spec = get_plan(tenant.plan)
     with session_scope() as session:
-        used = usage_this_period(session, tenant.id)
+        decision = quota_decision_for(session, tenant)
         record_usage(session, tenant_id=tenant.id, kind="api_call", quantity=0, meta={"endpoint": "usage"})
     return UsageResponse(
         plan=spec.plan.value,
-        reviews_this_period=used,
-        allowance=spec.audits_per_month,
+        reviews_this_period=decision.used,
+        allowance=decision.limit,
         overage_usd_per_doc=spec.overage_usd_per_doc,
     )
 

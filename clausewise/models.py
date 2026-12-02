@@ -402,3 +402,9 @@ class LeadCapture(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     tenant_id: Mapped[Optional[str]] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False, index=True)
+
+
+class CommercialMemo(Base):
+    __tablename__ = "commercial_memos"
+    audit_id: Mapped[str] = mapped_column(ForeignKey("audits.id", ondelete="CASCADE"), primary_key=True)
+    content: Mapped[dict] = mapped_column(JSON, nullable=False)

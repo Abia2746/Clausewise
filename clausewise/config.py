@@ -84,6 +84,7 @@ class Settings:
     secret_key: str = field(default_factory=lambda: _env("SECRET_KEY", ""))
 
     # ------------------------------------------------------------- data store
+    developer_workspace_id: str = field(default_factory=lambda: _env("DEVELOPER_WORKSPACE_ID").strip())
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL", "sqlite:///./clausewise.db"))
     data_encryption_key: str = field(default_factory=lambda: _env("DATA_ENCRYPTION_KEY", ""))
 

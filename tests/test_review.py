@@ -208,3 +208,53 @@ def test_fee_evidence_quotes_actual_rate_cap_and_authorisation():
     assert result[0].clause_excerpt == "\n\n".join(lines)
     assert "175.50 per hour." in result[0].clause_excerpt
     assert "total invoice" in result[0].rationale and "approval record" in result[0].rationale
+
+
+def test_only_configured_developer_workspace_can_run_fourth_review(ui, monkeypatch):
+    from clausewise.db import session_scope
+    from clausewise.models import Tenant
+    from clausewise.repository import DocumentInput, execute_audit, record_usage, quota_decision_for
+    from clausewise.errors import QuotaExceeded
+    signup(ui)
+    with session_scope() as session:
+        owner = session.query(Tenant).one()
+        other = auth.register_workspace(session, company="Other", full_name="Other", email="other@example.test", password="Example-Private-123").tenant
+        for tenant in (owner, other):
+            record_usage(session, tenant_id=tenant.id, kind="audit", quantity=3)
+        session.flush()
+        assert not quota_decision_for(session, owner).allowed
+        monkeypatch.setenv("DEVELOPER_WORKSPACE_ID", owner.id)
+        reset_settings_cache()
+        doc = DocumentInput.from_text("The supplier charges an hourly rate of $100.")
+        result = execute_audit(session, tenant=owner, document=doc, legal_profile=law.SERVICES, jurisdiction="England and Wales")
+        session.flush()
+        assert result.status == "succeeded" and quota_decision_for(session, owner).used == 4
+        assert owner.plan == "free"
+        with pytest.raises(QuotaExceeded):
+            execute_audit(session, tenant=other, document=doc, legal_profile=law.SERVICES, jurisdiction="England and Wales")
+
+
+def test_commercial_brief_anchors_claims_and_separates_forum():
+    from clausewise.commercial import build_memo
+    doc = ("Governed by the laws of Québec.\nClient will only pay for authorized hours.\n"
+           "See clause 9 and Schedule B.\nClient Signature: __________")
+    result = build_memo(doc, "Client / buyer", "CAD 450", "Payment", "Québec", [])
+    issue, = result["issues"]
+    assert issue["line"] == 2 and issue["quote"] in doc and "Your final bill" in issue["risk"]
+    assert result["value"] == "CAD 450" and not result["forum"] and result["score"] == 5
+    assert any("Schedule B" in item for item in result["hygiene"])
+    assert any("reference: 9" in item for item in result["hygiene"])
+    assert result["gaps"] and result["priorities_list"]
+    assert not build_memo(doc + "\nNotice is deemed received on delivery.", "Both parties", "", "", "Québec", [])["gaps"]
+
+
+def test_conventional_ui_persists_negotiation_brief(ui):
+    signup(ui)
+    ui.radio[0].set_value("Conventional contract law").run()
+    ui.selectbox[0].set_value("England and Wales").run()
+    ui.selectbox[1].set_value(law.SERVICES)
+    ui.text_area[0].set_value("The supplier may change the price without notice.")
+    button(ui, "Run conventional review").click().run()
+    assert not ui.exception and any(e.value == "Commercial review" for e in ui.subheader)
+    assert any("One-sided changes" in e.value for e in ui.markdown)
+    assert any("Fallback position" in e.value for e in ui.markdown)

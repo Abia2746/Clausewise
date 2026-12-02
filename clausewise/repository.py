@@ -27,7 +27,6 @@ from .entitlements import (
     Plan,
     QuotaDecision,
     check_audit_quota,
-    enforce_audit_quota,
     enforce_feature,
     period_bounds,
     retention_expiry,
@@ -95,7 +94,9 @@ def usage_this_period(session: Session, tenant_id: str, *, kind: str = "audit") 
     return int(total or 0)
 
 def quota_decision_for(session: Session, tenant: Tenant) -> QuotaDecision:
-    return check_audit_quota(tenant.plan, usage_this_period(session, tenant.id))
+    developer_id = get_settings().developer_workspace_id
+    return check_audit_quota(tenant.plan, usage_this_period(session, tenant.id),
+                             unlimited_reviews=bool(developer_id and tenant.id == developer_id))
 
 def record_usage(
     session: Session,
@@ -382,6 +383,9 @@ def execute_audit(
     library_id: Optional[str] = None,
     jurisdiction: str = "GLOBAL",
     legal_profile: Optional[str] = None,
+    client_role: str = "Both parties",
+    contract_value: str = "",
+    priorities: str = "",
     source_label: str = "upload",
     provider: Optional[LLMProvider] = None,
     idempotency_key: Optional[str] = None,
@@ -402,7 +406,10 @@ def execute_audit(
             return existing
 
     if enforce_quota:
-        enforce_audit_quota(tenant.plan, usage_this_period(session, tenant.id))
+        decision = quota_decision_for(session, tenant)
+        if not decision.allowed:
+            raise QuotaExceeded(decision.message, limit=decision.limit, used=decision.used,
+                                upgrade_target=decision.upgrade_target.value if decision.upgrade_target else None)
 
     if legal_profile is not None and jurisdiction not in ("England and Wales", "Québec"):
         raise ValueError("Unsupported governing law for statutory screening")
@@ -522,6 +529,12 @@ def execute_audit(
                 detected_by=finding.detected_by,
             )
         )
+
+    if legal_profile and outcome.status == "succeeded":
+        from .commercial import build_memo
+        from .models import CommercialMemo
+        content = build_memo(document.text, client_role, contract_value, priorities, jurisdiction, outcome.findings)
+        session.add(CommercialMemo(audit_id=audit.id, content=content))
 
     billable = 1 if outcome.status == "succeeded" else 0
     record_usage(

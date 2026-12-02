@@ -381,3 +381,50 @@ def export_controls(audit: Any, contract: Any, findings: list, tenant: Any, user
         key=f"dl-md-{audit.id}",
     )
     cols[2].caption("Open the HTML file and use Print → Save as PDF for a board-ready copy.")
+
+
+def commercial_memo(memo: dict) -> None:
+    st.subheader("Commercial review")
+    st.write(f"Reviewing for {memo['role']} · {memo['jurisdiction']}")
+    for key, label in (("value", "Stated contract value"), ("priorities", "Your priorities")):
+        if memo[key]:
+            st.text(f"{label}: {memo[key]}")
+    with st.expander("Governing law, forum and document checks", expanded=True):
+        for label, key in (("Governing-law wording", "law"), ("Forum wording", "forum")):
+            st.markdown(f"**{label}**")
+            st.text("\n".join(memo[key]) or "No express wording identified by this check.")
+        for item in memo["hygiene"]:
+            st.text(item)
+    with st.expander("Contract topics screened"):
+        st.caption("Counts show matching lines. A zero calls for manual checking, including schedules.")
+        st.table([{"Topic": topic, "Matching lines": n} for topic, n in memo["coverage"].items()])
+    for issue in memo["issues"]:
+        with st.container(border=True):
+            st.markdown(f"#### {issue['rank']} — {issue['title']}")
+            st.markdown(f"**Contract wording · extracted line {issue['line']}**")
+            st.text(issue["quote"])
+            st.markdown("**Commercial risk**")
+            st.write(issue["risk"])
+            st.markdown("**Proposed redline**")
+            st.write(issue["amendment"])
+            st.markdown("**Fallback position**")
+            st.write(issue["fallback"])
+    for title, reason, wording in memo["gaps"]:
+        st.markdown(f"**Potential gap · {title}**")
+        st.write(reason)
+        st.write(wording)
+    st.markdown("#### Negotiation playbook")
+    if memo.get("score") is not None:
+        st.metric("Highest flagged issue · triage score", f"{memo['score']} / 10")
+        st.caption("Rule-based negotiation priority. The score uses the highest flagged severity and cannot predict legal outcome or measure whole-contract risk.")
+    actions = memo["priorities_list"]
+    if actions:
+        st.write("Resolve these points before signing:")
+        for i, item in enumerate(actions, 1):
+            st.text(f"{i}. {item}")
+        with st.expander("Draft negotiation email"):
+            st.text("Thank you for the draft. Before signature, could we agree the following points?\n\n"
+                    + "\n".join(f"• {item}" for item in actions)
+                    + "\n\nPlease send the revised wording or your preferred alternative.")
+    else:
+        st.write("No negotiation items identified within these checks. A signing recommendation needs a wider review.")

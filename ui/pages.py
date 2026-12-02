@@ -153,7 +153,7 @@ def _do_signup(company: str, email: str, password: str, full_name: str) -> None:
 def render_sidebar(tenant: Tenant, user: User) -> str:
     brand = tenant_branding(tenant)
     st.sidebar.markdown(f"# {brand['name']}")
-    st.sidebar.caption("🛡️ Zero data retention · PII redacted before analysis")
+    st.sidebar.caption("Review results and quoted excerpts are saved in this workspace.")
     C.plan_badge(tenant)
 
     with session_scope() as session:
@@ -185,8 +185,11 @@ def render_sidebar(tenant: Tenant, user: User) -> str:
 # ================================================================ shared helpers
 def _handle_error(exc: Exception, tenant: Tenant, blocker: str) -> None:
     if isinstance(exc, QuotaExceeded):
-        st.warning(exc.message)
-        C.upgrade_card(plan=tenant.plan, blocker=blocker, context="Your allowance for this period is used up.")
+        if get_settings().billing_enabled:
+            st.warning(exc.message)
+            C.upgrade_card(plan=tenant.plan, blocker=blocker, context="Your allowance for this period is used up.")
+        else:
+            st.warning("This workspace has reached its monthly allowance. Deployment owners can enable unlimited reviews in Plan & billing → Developer workspace setup.")
     elif isinstance(exc, FeatureLocked):
         C.upgrade_card(plan=tenant.plan, blocker=exc.feature, context=exc.message)
     elif isinstance(exc, PermissionDenied):
@@ -254,6 +257,10 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User, has_input: b
                 C.statutory_summary(audit.overall_summary)
                 for index, finding in enumerate(findings, 1):
                     C.statutory_finding(finding, index)
+                from clausewise.models import CommercialMemo
+                memo = session.get(CommercialMemo, audit.id)
+                if memo:
+                    C.commercial_memo(memo.content)
                 _render_signoff(audit, tenant, user)
                 return
             C.audit_header(audit, contract)
@@ -330,6 +337,7 @@ def page_audit(tenant: Tenant, user: User) -> None:
     mode = st.radio("Review framework", ["Shari'ah standards", "Conventional contract law"], horizontal=True)
     legal = mode == "Conventional contract law"
     profile = None
+    role, value, priorities = "Both parties", "", ""
     if legal:
         jurisdiction = st.selectbox("Governing law", ["England and Wales", english_law.QUEBEC, "Other or unknown"], index=None, key="legal-law")
         profiles = (english_law.RETAINER,) if jurisdiction == english_law.QUEBEC else english_law.PROFILES
@@ -342,6 +350,16 @@ def page_audit(tenant: Tenant, user: User) -> None:
             "require your reviewer's sign-off."
         )
 
+    if legal:
+        with st.expander("Negotiation brief"):
+            role = st.radio("Who are you reviewing for?", ["Both parties", "Client / buyer", "Provider / freelancer"], horizontal=True)
+            value = st.text_input("Contract value and currency", max_chars=100)
+            priorities = st.text_input("Negotiation priorities", max_chars=300)
+    stores_text = get_settings().store_document_text or tenant.store_document_text
+    st.caption(("Conventional reviews run on the app server without an external model. " if legal else
+                "Shari’ah review may send extracts to the deployment’s configured model provider. ")
+               + "Filenames, results and excerpts are stored. "
+               + ("Full-text storage is enabled." if stores_text else "Full-text storage is disabled."))
     tab_upload, tab_paste, tab_sample = st.tabs(["Upload a document", "Paste text", "Try the sample"])
 
     document: Optional[DocumentInput] = None
@@ -398,6 +416,7 @@ def page_audit(tenant: Tenant, user: User) -> None:
                         user_id=user.id,
                         library_id=_resolve_library_id(tenant, library) if library else None,
                         legal_profile=profile,
+                        client_role=role, contract_value=value, priorities=priorities,
                         jurisdiction=jurisdiction,
                         source_label=source_label,
                         user_agent="streamlit",
@@ -896,11 +915,19 @@ def page_billing(tenant: Tenant, user: User) -> None:
     cols[0].metric("Current plan", spec.label)
     cols[1].metric("Monthly", C.money(spec.price_monthly))
     with session_scope() as session:
-        used = usage_this_period(session, tenant.id)
-        allowance = "unlimited" if spec.audits_per_month >= 10**9 else spec.audits_per_month
+        decision = quota_decision_for(session, tenant)
+        used = decision.used
+        allowance = "unlimited" if decision.state.value == "unlimited" else decision.limit
         cols[2].metric("Reviews this period", used, f"of {allowance}")
         cols[3].metric("Retention", f"{spec.retention_days} days")
 
+    if user.role == "owner":
+        with st.expander("Developer workspace setup"):
+            st.write("The deployment owner can copy this line into Streamlit app secrets to enable unlimited reviews for this workspace.")
+            st.code(f'DEVELOPER_WORKSPACE_ID = "{tenant.id}"', language="toml")
+    if not get_settings().billing_enabled:
+        st.caption("Paid checkout is disabled for this deployment.")
+        return
     C.pricing_table()
 
     st.divider()

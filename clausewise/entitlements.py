@@ -344,9 +344,9 @@ def enforce_feature(plan: str | Plan, feature: Feature | str, audit_count: Optio
     raise FeatureLocked(message, feature=feature.value, upgrade_target=target.value if target else None)
 
 
-def check_audit_quota(plan: str | Plan, used_this_period: int) -> QuotaDecision:
+def check_audit_quota(plan: str | Plan, used_this_period: int, *, unlimited_reviews: bool = False) -> QuotaDecision:
     spec = get_plan(plan)
-    limit = spec.audits_per_month
+    limit = _UNLIMITED if unlimited_reviews else spec.audits_per_month
 
     if limit >= _UNLIMITED:
         return QuotaDecision(
@@ -355,7 +355,7 @@ def check_audit_quota(plan: str | Plan, used_this_period: int) -> QuotaDecision:
             limit=limit,
             remaining=_UNLIMITED,
             percent_used=0.0,
-            message="Unlimited reviews included in your plan.",
+            message="Unlimited developer reviews." if unlimited_reviews else "Unlimited reviews included in your plan.",
         )
 
     used = max(used_this_period, 0)
