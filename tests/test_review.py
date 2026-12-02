@@ -322,3 +322,11 @@ def test_html_board_export_preserves_original_and_escapes_contract_markup():
     for output in (html,md):
         assert "تستحق فوائد على المبلغ المتأخر" in output and "Reviewer sign-off" in output and "Bilingual check" in output
     assert "&lt;example&gt;" in html and "<example>" not in html
+
+
+@pytest.mark.parametrize("wording",["The support allowance is ten visits per annum.",
+    "The seller discloses a fixed mark-up of 5% on cost.","Sukuk documents are available for inspection.",
+    "The parties exchanged a draft prior to the execution of the agreement."])
+def test_neutral_terms_do_not_trigger_penalty_or_ownership_findings(wording):
+    result = run_audit(wording,provider=HeuristicProvider())
+    assert not result.findings

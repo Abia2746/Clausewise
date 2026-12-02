@@ -29,7 +29,7 @@ UPLOAD_DIR = VAR_DIR / "uploads"
 # Bumped whenever the prompt or the standards registry changes. Stamped onto
 # every audit so a report can always be reproduced and defended later.
 PROMPT_VERSION = "2026-12-board-v4"
-STANDARDS_REGISTRY_VERSION = "2026-10-01"
+STANDARDS_REGISTRY_VERSION = "2026-12-02"
 
 DISCLAIMER_TEXT = (
     "This report is an assistive, machine-generated review prepared for the "

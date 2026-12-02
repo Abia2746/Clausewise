@@ -277,9 +277,7 @@ AAOIFI_STANDARDS: tuple[StandardSpec, ...] = (
             r"interest\s+at\s+(?:a\s+rate\s+of\s+)?\d+(?:\.\d+)?\s*%",
             r"late\s+(?:payment\s+)?(?:charge|fee|penalt)(?:y|ies|s)?[^.]{0,80}%",
             r"accrue[^.]{0,40}(?:interest|charge|penalt)",
-            r"per\s+annum",
             r"compounded?\s+(?:monthly|daily|annually|quarterly)",
-            r"\b(?:LIBOR|SOFR|EURIBOR|EIBOR)\b",
         ),
     ),
     StandardSpec(
@@ -344,10 +342,7 @@ AAOIFI_STANDARDS: tuple[StandardSpec, ...] = (
         detect_patterns=(
             r"all\s+risk\s+of\s+(?:asset\s+)?loss",
             r"risk\s+of\s+(?:loss|damage|destruction)[^.]{0,60}(?:pass|transfer|bear)",
-            r"prior\s+to\s+the\s+execution",
             r"before\s+(?:the\s+)?(?:execution|signing|conclusion)\s+of\s+the\s+(?:murabahah|sale)",
-            r"mark-?up\s+of[^.]{0,40}(?:per\s+annum|%|percent)",
-            r"profit\s+(?:rate|amount)[^.]{0,40}(?:per\s+annum|outstanding)",
         ),
     ),
     StandardSpec(
@@ -472,7 +467,6 @@ AAOIFI_STANDARDS: tuple[StandardSpec, ...] = (
         default_severity=Severity.CRITICAL,
         verify_status="confirm_before_use",
         detect_patterns=(
-            r"sukuk",
             r"undertak(?:e|ing)[^.]{0,60}(?:repurchase|redemption)\s+at\s+(?:par|face|nominal)",
             r"guarantee[^.]{0,40}(?:periodic\s+)?distribut",
         ),
