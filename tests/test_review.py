@@ -106,3 +106,31 @@ def test_uncertain_inputs():
 def test_shariah_negation():
     result = run_audit("3.1 No default interest shall accrue.", provider=HeuristicProvider())
     assert not result.findings and result.status == "succeeded"
+
+
+@pytest.mark.parametrize("place", ["the Province of Quebec", "Québec", "Scotland", "New York"])
+def test_conflicting_governing_law_stops_statutory_review(place):
+    result = law.review(f"The client only pays for authorized hours worked up to the time notice is received.\n"
+                        f"8. Governing Law\nThis agreement is governed by the laws of {place}.\n"
+                        "Client Signature: __________\nWe exclude liability for negligence.", law.BUSINESS)
+    assert result.status == "refused" and result.refusal_reason == "governing_law_conflict"
+    assert place in result.summary and "Payment on termination" in result.summary and "Execution" in result.summary
+    assert not result.findings
+
+
+def test_zero_hits_explains_coverage_without_treating_address_as_choice_of_law():
+    result = law.review("The client lives in Quebec. This agreement is governed by the laws of England and Wales.", law.SERVICES)
+    assert result.status == "succeeded" and not result.findings
+    assert "No wording triggered" in result.summary and "CRA 2015 s.65" in result.summary
+
+
+def test_governing_law_pause_visible_before_signoff(ui):
+    signup(ui)
+    ui.radio[0].set_value("Conventional contract law").run()
+    ui.selectbox[0].set_value("England and Wales")
+    ui.selectbox[1].set_value(law.SERVICES)
+    ui.text_area[0].set_value("This agreement is governed by the laws of the Province of Quebec.")
+    button(ui, "Run conventional review").click().run()
+    assert not ui.exception and any("paused" in w.value for w in ui.warning)
+    assert any("Quebec" in item.value for item in ui.markdown)
+    assert not any(b.label == "Record disposition" for b in ui.button)

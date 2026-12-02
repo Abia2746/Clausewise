@@ -225,6 +225,13 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
         contract = get_contract(session, tenant.id, audit.contract_id)
         findings = findings_for(session, audit.id)
 
+        if audit.provider == "statutory-screen" and audit.status == "refused":
+            st.subheader("Contract analysis")
+            st.warning("Statutory review paused")
+            st.write(audit.overall_summary)
+            st.write(audit.review_reason)
+            return
+
         if audit.status == "refused":
             C.refusal_panel(audit)
             if audit.needs_human_review and plan_allows(tenant.plan, Feature.PDF_EXPORT):
@@ -234,7 +241,7 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
             return
         else:
             if audit.provider == "statutory-screen":
-                st.subheader("Statutory screening result")
+                st.subheader("Contract analysis")
                 st.write(audit.overall_summary)
                 for index, finding in enumerate(findings, 1):
                     C.finding_card(finding, index)

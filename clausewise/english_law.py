@@ -53,6 +53,28 @@ RULES = (
 LIMIT = re.compile(r"\b(exclud\w*|except\w*|limit\w*|restrict\w*|disclaim\w*|waiv\w*|cap(?:ped)?|no liability|not (?:be )?liable|no warranty|without liability)\b", re.I)
 
 
+LAW_CLAUSE = re.compile(
+    r"\b(?:governed by|governed and construed (?:by|in accordance with)|"
+    r"construed in accordance with)\s+(?:the\s+)?(?:laws? of\s+)?"
+    r"(?P<law>[^.;:\n]{2,100})", re.I
+)
+ENGLISH_LAW = re.compile(r"(?:England(?: and Wales)?|English law)(?: alone)?$", re.I)
+
+
+def drafting_notes(text: str) -> list[str]:
+    notes = []
+    for line in text.splitlines():
+        if re.search(r"authori[sz]ed hours", line, re.I) and re.search(r"notice", line, re.I):
+            notes.append(f"Payment on termination — “{line.strip()[:350]}”\n"
+                         "The payment cut-off depends on when notice is received. Check who can authorise hours, "
+                         "what record proves approval, and how receipt is timestamped if the parties disagree.")
+            break
+    if re.search(r"(?:signature|printed name|date)\s*:\s*(?:_{3,}|\[[^\]]+\])", text, re.I):
+        notes.append("Execution — the supplied text contains blank signature details or name placeholders. "
+                     "Check the signed copy and dates before relying on this version. A blank template alone cannot establish whether the parties signed elsewhere.")
+    return notes
+
+
 def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
     if profile not in PROFILES:
         raise ValueError("Select a supported contract and party type.")
@@ -65,6 +87,18 @@ def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
         outcome.refusal_reason = "incomplete_text"
         outcome.summary = "A complete readable agreement is needed."
         return outcome
+    notes = drafting_notes(result.text)
+    for match in LAW_CLAUSE.finditer(result.text):
+        named = re.split(r",|\s+and (?:shall|the parties|construed)\b", match["law"], maxsplit=1, flags=re.I)[0].strip()
+        if not ENGLISH_LAW.fullmatch(named):
+            outcome.status = "refused"
+            outcome.refusal_reason = "governing_law_conflict"
+            outcome.summary = (f'The document says “{match.group().strip()}”. You selected England and Wales. '
+                               "The app paused the statutory review because it cannot confirm that the selected rules apply.")
+            if notes:
+                outcome.summary += "\n\nDrafting observations from the supplied text\n\n" + "\n\n".join(notes)
+            outcome.review_reason = "Confirm the governing law in the executed agreement. Seek a reviewer qualified in that jurisdiction."
+            return outcome
     # Only clear a narrowly worded preservation, and keep qualified carve-outs
     # visible for review (a following qualification may reverse their effect).
     for segment in re.finditer(r"[^\n]+", result.text):
@@ -86,6 +120,11 @@ def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
                     citation_status="cited", rationale=("Check whether the term excludes liability or preserves it. " if rule.requires_limit else "") + rule.test,
                     remedial_wording=rule.action, detected_by="rule"))
     _, _, outcome.counts = score_findings(outcome.findings)
-    outcome.summary = (f"England and Wales · {profile}. {len(outcome.findings)} clause/rule pairs for human assessment. "
-                       "This screen checks selected liability, copyright assignment and consumer variation wording. Other clauses, omissions and enforceability require separate review.")
+    checked = ", ".join(rule.reference for rule in RULES if profile in rule.profiles)
+    outcome.summary = (f"England and Wales · {profile}. "
+                       + (f"{len(outcome.findings)} statutory findings appear below." if outcome.findings else
+                          "No wording triggered the selected statutory checks. This leaves enforceability undetermined.")
+                       + f"\n\nProvisions screened: {checked}.")
+    if notes:
+        outcome.summary += "\n\nDrafting observations from the supplied text\n\n" + "\n\n".join(notes)
     return outcome
