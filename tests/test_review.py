@@ -134,3 +134,24 @@ def test_governing_law_pause_visible_before_signoff(ui):
     assert not ui.exception and any("paused" in w.value for w in ui.warning)
     assert any("Quebec" in item.value for item in ui.markdown)
     assert not any(b.label == "Record disposition" for b in ui.button)
+
+
+def test_quebec_retainer_workflow(ui):
+    signup(ui)
+    ui.radio[0].set_value("Conventional contract law").run()
+    ui.selectbox[0].set_value(law.QUEBEC).run()
+    ui.selectbox[1].set_value(law.RETAINER)
+    ui.text_area[0].set_value("Either party may terminate this trial agreement at any time by written notice. "
+                              "The Client will only pay for authorized hours actually worked up to the time notice is received.\n"
+                              "This agreement is governed by the laws of the Province of Quebec.")
+    button(ui, "Run conventional review").click().run()
+    cards = " ".join(x.value for x in ui.markdown)
+    assert not ui.exception and "code s.48" in cards and "code s.99" in cards and "CRA 2015" not in cards
+
+
+def test_quebec_pack_limits():
+    review = lambda text: law.review(text, law.RETAINER, jurisdiction=law.QUEBEC)
+    assert review("The client may terminate at any time.").findings == []
+    assert review("This agreement is governed by English law.").status == "refused"
+    with pytest.raises(ValueError):
+        law.review("The lawyer may withdraw.", law.GOODS, jurisdiction=law.QUEBEC)

@@ -185,7 +185,7 @@ def finding_card(finding: Any, index: int) -> None:
             if finding.standard_title:
                 cite += f" · {finding.standard_title}"
             if finding.citation_ref:
-                cite += (f" · [Read provision]({finding.citation_ref})" if finding.citation_ref.startswith("https://www.legislation.gov.uk/") else f" ({finding.citation_ref})")
+                cite += (f" · [Read provision]({finding.citation_ref})" if finding.citation_ref.startswith(("https://www.legislation.gov.uk/", "https://www.legisquebec.gouv.qc.ca/")) else f" ({finding.citation_ref})")
             st.markdown(f"Standard cited: {cite}")
         else:
             st.markdown("Standard cited: _none matched, referred to your Shari'ah board_")

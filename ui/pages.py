@@ -84,7 +84,7 @@ def render_auth() -> None:
 
     with left:
         st.title("Review a contract")
-        st.write("Choose Shari'ah standards screening or an England and Wales statutory review. "
+        st.write("Choose Shari'ah standards screening or conventional screening for England and Wales or Québec lawyer engagements. "
                  "Inspect the clauses, applicable rules and questions for your reviewer.")
         if settings.billing_enabled or settings.sales_calendar_url:
             st.caption("Prefer a walkthrough? Use the **Talk to us** tab after signing in.")
@@ -322,9 +322,10 @@ def page_audit(tenant: Tenant, user: User) -> None:
     legal = mode == "Conventional contract law"
     profile = None
     if legal:
-        jurisdiction = st.selectbox("Governing law", ["England and Wales", "Other or unknown"], index=None)
-        profile = st.selectbox("Parties and contract type", english_law.PROFILES, index=None)
-        st.caption("Scope: selected liability, copyright assignment and consumer variation clauses. Check the governing law and the parties before running.")
+        jurisdiction = st.selectbox("Governing law", ["England and Wales", english_law.QUEBEC, "Other or unknown"], index=None)
+        profiles = (english_law.RETAINER,) if jurisdiction == english_law.QUEBEC else english_law.PROFILES
+        profile = st.selectbox("Parties and contract type", profiles, index=None)
+        st.caption("English-language lawyer engagements: withdrawal and fees." if jurisdiction == english_law.QUEBEC else "Scope: selected liability, copyright assignment and consumer variation clauses. Check the governing law and the parties before running.")
 
     else:
         st.caption(
@@ -361,8 +362,8 @@ def page_audit(tenant: Tenant, user: User) -> None:
         jurisdiction = st.selectbox("Jurisdiction overlay", list(JURISDICTION_PACKS))
     submitted = st.button("Run conventional review" if legal else "Run Shari'ah review",
                           type="primary", use_container_width=True)
-    if submitted and legal and (jurisdiction != "England and Wales" or not profile):
-        st.warning("Confirm England and Wales and the party type. Other governing laws are outside this rule pack.")
+    if submitted and legal and (jurisdiction not in ("England and Wales", english_law.QUEBEC) or not profile):
+        st.warning("Choose a supported governing law and confirm the party type. Other governing laws are outside this rule pack.")
         return
     if submitted:
         try:

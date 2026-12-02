@@ -404,7 +404,7 @@ def execute_audit(
     if enforce_quota:
         enforce_audit_quota(tenant.plan, usage_this_period(session, tenant.id))
 
-    if legal_profile is not None and jurisdiction != "England and Wales":
+    if legal_profile is not None and jurisdiction not in ("England and Wales", "Québec"):
         raise ValueError("Unsupported governing law for statutory screening")
     resolved_library = None if legal_profile else resolve_library(session, tenant, library_id)
     use_cache = not legal_profile and jurisdiction == "GLOBAL" and settings.cache_identical_documents and tenant.plan != Plan.FREE.value
@@ -448,7 +448,7 @@ def execute_audit(
         provider=active_provider.name if active_provider else "statutory-screen",
         model=settings.active_model,
         prompt_version="local-rules" if legal_profile else PROMPT_VERSION,
-        standards_version="EW-contract-v1" if legal_profile else STANDARDS_REGISTRY_VERSION,
+        standards_version=("QC-retainer-v1" if jurisdiction == "Québec" else "EW-contract-v1") if legal_profile else STANDARDS_REGISTRY_VERSION,
         temperature=settings.llm_temperature,
         source_label=source_label,
         idempotency_key=idempotency_key,
@@ -461,7 +461,7 @@ def execute_audit(
     try:
         if legal_profile:
             from .english_law import review
-            outcome = review(document.text, legal_profile, document.truncated)
+            outcome = review(document.text, legal_profile, document.truncated, jurisdiction)
         else:
             outcome: AuditOutcome = run_audit(
                 document.text,

@@ -61,6 +61,36 @@ LAW_CLAUSE = re.compile(
 ENGLISH_LAW = re.compile(r"(?:England(?: and Wales)?|English law)(?: alone)?$", re.I)
 
 
+QUEBEC = "Québec"
+RETAINER = "Legal services provided by a Québec lawyer"
+QC_LAW = re.compile(r"(?:the )?(?:province of )?qu[eé]bec(?:,? Canada)?", re.I)
+QC_SOURCE = "https://www.legisquebec.gouv.qc.ca/en/pdf/cr/B-1%2C%20R.%203.1.pdf"
+
+
+def retainer_findings(text: str) -> list[EngineFinding]:
+    findings = []
+    checks = (
+        (r"(?:either party|(?:the )?lawyer|both parties).{0,90}?(?:terminate|withdraw|cease acting).{0,80}?(?:at any time|without cause)",
+         "48", 10, "Withdrawal", "The wording appears to let the lawyer end the engagement at will. Section 48 limits discretionary withdrawal to serious reasons and appropriate timing. Check any qualifications elsewhere and whether proceedings are underway.",
+         "Separate the client's termination right from the lawyer's withdrawal provision. Address grounds, timing and protection of the client's pending deadlines."),
+        (r"authori[sz]ed hours|hourly rate|legal fees|disbursements",
+         "99", 19, "Fees", "This term sets part of the financial arrangement. Section 99 addresses advance information and client agreement, subject to the already-informed exception, and updates about significant anticipated cost changes. The text alone cannot establish what the lawyer explained.",
+         "Identify the hourly rate, approval process, disbursements and how changes in anticipated cost will be communicated. Check the engagement correspondence for the client's agreement."),
+    )
+    for pattern, section, page, topic, explanation, action in checks:
+        for match in re.finditer(pattern, text, re.I):
+            start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start())) + 1
+            end = re.search(r"[.\n]|$", text[match.end():])
+            excerpt = text[start:match.end() + end.end()].strip()
+            findings.append(EngineFinding(clause_ref=clause_ref_at(text, match.start()),
+                clause_excerpt=excerpt, issue_type="Statutory review", severity="advisory",
+                standard_id=f"Québec lawyers' code s.{section}", standard_title=topic,
+                citation_ref=f"{QC_SOURCE}#page={page}", citation_status="cited",
+                rationale=explanation, remedial_wording=action, detected_by="rule"))
+            break
+    return findings
+
+
 def drafting_notes(text: str) -> list[str]:
     notes = []
     for line in text.splitlines():
@@ -75,11 +105,14 @@ def drafting_notes(text: str) -> list[str]:
     return notes
 
 
-def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
-    if profile not in PROFILES:
+def review(text: str, profile: str, truncated: bool = False, jurisdiction: str = "England and Wales") -> AuditOutcome:
+    if jurisdiction not in ("England and Wales", QUEBEC):
+        raise ValueError("Unsupported governing law.")
+    qc = jurisdiction == QUEBEC
+    if profile not in ((RETAINER,) if qc else PROFILES):
         raise ValueError("Select a supported contract and party type.")
     result = redact(text)
-    outcome = AuditOutcome(status="succeeded", provider="statutory-screen", model="EW-contract-v1",
+    outcome = AuditOutcome(status="succeeded", provider="statutory-screen", model="QC-retainer-v1" if qc else "EW-contract-v1",
                            risk_status="Unassessed", redaction_note=result.summary(),
                            review_reason="Check definitions, cross-references, exceptions and the full agreement with a qualified reviewer.")
     if truncated or not result.text.strip():
@@ -90,15 +123,26 @@ def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
     notes = drafting_notes(result.text)
     for match in LAW_CLAUSE.finditer(result.text):
         named = re.split(r",|\s+and (?:shall|the parties|construed)\b", match["law"], maxsplit=1, flags=re.I)[0].strip()
-        if not ENGLISH_LAW.fullmatch(named):
+        if not (QC_LAW if qc else ENGLISH_LAW).fullmatch(named):
             outcome.status = "refused"
             outcome.refusal_reason = "governing_law_conflict"
-            outcome.summary = (f'The document says “{match.group().strip()}”. You selected England and Wales. '
+            outcome.summary = (f'The document says “{match.group().strip()}”. You selected {jurisdiction}. '
                                "The app paused the statutory review because it cannot confirm that the selected rules apply.")
             if notes:
                 outcome.summary += "\n\nDrafting observations from the supplied text\n\n" + "\n\n".join(notes)
             outcome.review_reason = "Confirm the governing law in the executed agreement. Seek a reviewer qualified in that jurisdiction."
+            if not qc and QC_LAW.fullmatch(named):
+                outcome.review_reason = "For an English-language Québec lawyer engagement, select Québec under Governing law and confirm the parties before rerunning."
             return outcome
+    if qc:
+        outcome.findings = retainer_findings(result.text)
+        _, _, outcome.counts = score_findings(outcome.findings)
+        outcome.summary = (f"Québec lawyer engagement · {len(outcome.findings)} issue areas flagged. "
+                           "This English-language screen checks discretionary withdrawal and financial terms under sections 48 and 99. "
+                           "It does not assess the whole mandate or court permission to withdraw.")
+        if notes:
+            outcome.summary += "\n\nDrafting observations\n\n" + "\n\n".join(notes)
+        return outcome
     # Only clear a narrowly worded preservation, and keep qualified carve-outs
     # visible for review (a following qualification may reverse their effect).
     for segment in re.finditer(r"[^\n]+", result.text):
