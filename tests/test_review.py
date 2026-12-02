@@ -193,3 +193,18 @@ def test_quoted_contract_still_offers_quebec_route():
     result = law.review("Clause 8 reads “This agreement is governed by the laws of the Province of Quebec”.", law.SERVICES)
     assert result.review_reason.startswith("For an English-language Québec")
     assert "””" not in result.summary
+
+
+def test_quebec_fee_heading_alone_is_not_evidence():
+    assert law.retainer_findings("3. Hourly Rate & Spending Cap\n4. Governing Law") == []
+
+
+def test_fee_evidence_quotes_actual_rate_cap_and_authorisation():
+    lines = ["The Lawyer will charge CAD 175.50 per hour.",
+             "Fees shall not exceed $950 without prior approval.",
+             "The client will only pay for authorized hours."]
+    result = law.retainer_findings("3. Hourly Rate & Spending Cap\n" + "\n".join(lines))
+    assert len(result) == 1
+    assert result[0].clause_excerpt == "\n\n".join(lines)
+    assert "175.50 per hour." in result[0].clause_excerpt
+    assert "total invoice" in result[0].rationale and "approval record" in result[0].rationale

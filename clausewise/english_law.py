@@ -67,6 +67,31 @@ QC_LAW = re.compile(r"(?:the )?(?:province of )?qu[eé]bec(?:,? Canada)?", re.I)
 QC_SOURCE = "https://www.legisquebec.gouv.qc.ca/en/pdf/cr/B-1%2C%20R.%203.1.pdf"
 
 
+# Select operative wording independently of the withdrawal sentence extractor.
+# In particular, a period inside an hourly rate must survive quotation.
+FEE_TOPICS = (
+    ("rate", r"hourly rate|per hour|/\s*(?:hr|hour)|an hour"),
+    ("cap", r"spending cap|budget|maximum (?:fee|amount)|not (?:to )?exceed|capped at"),
+    ("hours", r"authori[sz]ed hours"),
+    ("approval", r"written (?:approval|consent|authori[sz]ation)|prior approval"),
+    ("fees", r"legal fees|disbursements|professional fees"),
+)
+OPERATIVE_TERM = re.compile(r"[$£€]\s*\d|\d[\d,.]*\s*(?:CAD|USD|dollars)|\b(?:shall|must|will|may|agrees?|pays?|requires?|includes?|excludes?|billed|charged|payable)\b", re.I)
+
+
+def fee_evidence(text: str):
+    selected = {}
+    for line in re.finditer(r"[^\n]+", text):
+        for sentence in re.finditer(r".+?(?:[.!?](?=\s|$)|$)", line.group()):
+            quote = sentence.group().strip()
+            if not OPERATIVE_TERM.search(quote):
+                continue
+            for topic, pattern in FEE_TOPICS:
+                if topic not in selected and re.search(pattern, quote, re.I):
+                    selected[topic] = (line.start() + sentence.start(), quote)
+    return selected
+
+
 def retainer_findings(text: str) -> list[EngineFinding]:
     findings = []
     checks = (
@@ -75,11 +100,6 @@ def retainer_findings(text: str) -> list[EngineFinding]:
          "A Québec lawyer who chooses to withdraw must have serious reasons and must avoid doing so at an inopportune time.",
          "The withdrawal language appears to give the lawyer an unrestricted exit. Written notice tells the client how the engagement ends; it does not supply a serious reason or resolve whether the timing would leave the client exposed before a deadline. Read any qualifications elsewhere in the engagement before reaching a conclusion.",
          "The Client may end this engagement by written notice. The Lawyer may withdraw only as permitted or required by applicable law and professional obligations. For discretionary withdrawal, the Lawyer must have serious reasons and the timing must be appropriate."),
-        (r"authori[sz]ed hours|hourly rate|legal fees|disbursements",
-         "99", 19, "Clarify the financial terms",
-         "Before accepting an engagement, the lawyer must give the client useful information about the financial terms and obtain agreement, subject to the already-informed exception. The lawyer must also report circumstances that could significantly change the anticipated cost.",
-         "Compare the quoted fee language with the agreed rate, the budget and any fee schedule. Where payment depends on authorised hours, identify who approved them and when. The agreement alone cannot establish what the client was told.",
-         "Before work begins, the parties will record the hourly rate, the person authorised to approve additional work and the agreed expenses. The Lawyer will inform the Client of circumstances likely to change the expected cost significantly."),
     )
     for pattern, section, page, topic, rule, explanation, action in checks:
         for match in re.finditer(pattern, text, re.I):
@@ -94,6 +114,31 @@ def retainer_findings(text: str) -> list[EngineFinding]:
                 citation_ref=f"{QC_SOURCE}#page={page}", citation_status="cited",
                 rationale=rule + "\n\n" + explanation, remedial_wording=action, detected_by="rule"))
             break
+    evidence = fee_evidence(text)
+    if evidence:
+        passages = sorted(set(evidence.values()))
+        application = []
+        if "rate" in evidence:
+            application.append("Use the quoted hourly term to check the time entries on the invoice.")
+        if "cap" in evidence:
+            application.append("Check the cap against the total invoice, including how the agreement treats expenses and taxes.")
+        if "approval" in evidence or "hours" in evidence:
+            application.append("For disputed hours, compare the approval record with the time entries. Check who approved the work and when.")
+        if not application:
+            application.append("Reconcile the quoted fee or expense term with the fee schedule supplied to the client.")
+        application.append("The signed terms and correspondence are relevant to whether the client understood the arrangement and received updates.")
+        rule = ("Before accepting an engagement, the lawyer must give the client useful information about the financial terms "
+                "and obtain agreement, subject to the already-informed exception. The lawyer must also report circumstances "
+                "that could significantly change the anticipated cost.")
+        refs = dict.fromkeys(clause_ref_at(text, pos) for pos, _ in passages)
+        findings.append(EngineFinding(clause_ref=", ".join(filter(None, refs)),
+            clause_excerpt="\n\n".join(q for _, q in passages), issue_type="Statutory review", severity="advisory",
+            standard_id="Québec lawyers' code s.99", standard_title="Review the fee and approval terms",
+            citation_ref=f"{QC_SOURCE}#page=19", citation_status="cited",
+            rationale=rule + "\n\n" + " ".join(application),
+            remedial_wording="If the agreement does not already address cost changes, consider adding: "
+                            "“The Lawyer will promptly explain any significant change in anticipated cost and record the Client’s instructions before undertaking additional work outside the agreed scope.”",
+            detected_by="rule"))
     return findings
 
 
