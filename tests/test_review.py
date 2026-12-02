@@ -311,3 +311,14 @@ def test_negotiation_prioritises_material_terms_over_renewal():
     memo = build_memo(doc,"Client / buyer","","renewal","England and Wales",[])
     assert memo["priorities_list"][0] == "Choice of forum by one party"
     assert memo["requests"][0] == memo["issues"][1]["amendment"]
+
+
+def test_html_board_export_preserves_original_and_escapes_contract_markup():
+    from ui.components import _report_html, _report_markdown
+    text = "1. Buyer <example>\n2. تستحق فوائد على المبلغ المتأخر"
+    report = run_audit(text,provider=HeuristicProvider()).board_report
+    data = {"board":report,"title":"Trial","brand":"Example","meta":[]}
+    html, md = _report_html(data), _report_markdown(data)
+    for output in (html,md):
+        assert "تستحق فوائد على المبلغ المتأخر" in output and "Reviewer sign-off" in output and "Bilingual check" in output
+    assert "&lt;example&gt;" in html and "<example>" not in html

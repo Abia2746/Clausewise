@@ -290,6 +290,14 @@ def _report_data(audit: Any, contract: Any, findings: list, tenant: Any, user: A
 def _report_markdown(data: dict) -> str:
     out = [f"# {data['title']}", f"_{data['brand']}_", ""]
     out += [f"- **{k}:** {v}" for k, v in data["meta"]]
+    if data.get("board"):
+        from clausewise.board import sections
+        for heading, fields in sections(data["board"]):
+            out.extend(["", "## " + heading])
+            for label, value in fields:
+                out.extend(["", "**" + label + "**", "", *["> " + line for line in value.splitlines()]])
+        out.extend(["", "## Reviewer sign-off", "", "Reviewer: __________________  Signature: __________________  Date: __________"])
+        return "\n".join(out)
     out += ["", "## Executive summary", data["summary"] or "No summary recorded.", "", "## Findings", ""]
     if not data["findings"]:
         out.append("No clause was flagged against the active standards library.")
@@ -328,6 +336,15 @@ def _report_html(data: dict) -> str:
         f"<h1>{e(data['title'])}</h1><p><em>{e(data['brand'])}</em></p><table>",
     ]
     parts += [f"<tr><td><strong>{e(k)}</strong></td><td>{e(str(v))}</td></tr>" for k, v in data["meta"]]
+    if data.get("board"):
+        from clausewise.board import sections
+        parts.append("</table>")
+        for heading, fields in sections(data["board"]):
+            parts.append(f"<h2>{e(heading)}</h2>")
+            for label, value in fields:
+                parts.append(f"<p><strong>{e(label)}</strong></p><blockquote dir='auto'>{e(value)}</blockquote>")
+        parts.append("<h2>Reviewer sign-off</h2><p>Reviewer: ______________ Signature: ______________ Date: __________</p></body></html>")
+        return "".join(parts)
     parts += ["</table><h2>Executive summary</h2>", f"<p>{e(data['summary'] or 'No summary recorded.')}</p>"]
     parts.append("<h2>Findings</h2>")
     if not data["findings"]:
@@ -354,7 +371,7 @@ def _report_html(data: dict) -> str:
     return "".join(parts)
 
 
-def export_controls(audit: Any, contract: Any, findings: list, tenant: Any, user: Any) -> None:
+def export_controls(audit: Any, contract: Any, findings: list, tenant: Any, user: Any, board=None) -> None:
     if not plan_allows(tenant.plan, Feature.PDF_EXPORT):
         upgrade_card(
             plan=tenant.plan,
@@ -364,6 +381,7 @@ def export_controls(audit: Any, contract: Any, findings: list, tenant: Any, user
         return
 
     data = _report_data(audit, contract, findings, tenant, user)
+    data["board"] = board
     stem = f"clausewise-{audit.id[:12]}"
     cols = st.columns([1, 1, 2])
     cols[0].download_button(

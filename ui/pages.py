@@ -281,14 +281,9 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User, has_input: b
             from clausewise.models import CommercialMemo
             record = session.get(CommercialMemo, audit.id)
             if record and record.content.get("board"):
-                from clausewise.board import sections
                 report = record.content["board"]
                 C.shariah_board_report(report)
-                if plan_allows(tenant.plan, Feature.PDF_EXPORT):
-                    paper = "\n\n".join(heading + "\n" + "\n".join(f"{k}: {v}" for k,v in fields)
-                                          for heading, fields in sections(report))
-                    st.download_button("Download board working paper", paper, "board-review.txt", "text/plain")
-                C.export_controls(audit=audit, contract=contract, findings=findings, tenant=tenant, user=user)
+                C.export_controls(audit=audit, contract=contract, findings=findings, tenant=tenant, user=user, board=report)
                 _render_signoff(audit, tenant, user)
                 return
             C.audit_header(audit, contract)
