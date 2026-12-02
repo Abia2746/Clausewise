@@ -126,13 +126,25 @@ def review(text: str, profile: str, truncated: bool = False, jurisdiction: str =
         outcome.refusal_reason = "incomplete_text"
         outcome.summary = "A complete readable agreement is needed."
         return outcome
+    # Screen the unmodified input for our own report signatures before quoting it.
+    if ("The app paused the statutory review because it cannot confirm that the selected rules apply." in text
+            or "This English-language screen checks discretionary withdrawal and financial terms under sections 48 and 99." in text
+            or "No wording triggered the selected statutory checks. This leaves enforceability undetermined." in text
+            or ("The payment cut-off depends on when notice is received." in text
+                and "what record proves approval" in text)):
+        outcome.status = "refused"
+        outcome.refusal_reason = "review_as_input"
+        outcome.summary = "The submitted text contains an earlier Clausewise analysis."
+        outcome.review_reason = "Replace it with the original contract or upload the agreement. For a Québec lawyer engagement, choose Québec under Governing law."
+        return outcome
     notes = drafting_notes(result.text)
     for match in LAW_CLAUSE.finditer(result.text):
-        named = re.split(r",|\s+and (?:shall|the parties|construed)\b", match["law"], maxsplit=1, flags=re.I)[0].strip()
+        excerpt = match.group().strip().rstrip('”’"').strip()
+        named = re.split(r",|\s+and (?:shall|the parties|construed)\b", match["law"], maxsplit=1, flags=re.I)[0].strip().strip('“”‘’"').strip()
         if not (QC_LAW if qc else ENGLISH_LAW).fullmatch(named):
             outcome.status = "refused"
             outcome.refusal_reason = "governing_law_conflict"
-            outcome.summary = (f'The document says “{match.group().strip()}”. You selected {jurisdiction}. '
+            outcome.summary = (f'The document says “{excerpt}”. You selected {jurisdiction}. '
                                "The app paused the statutory review because it cannot confirm that the selected rules apply.")
             if notes:
                 outcome.summary += "\n\nDrafting observations from the supplied text\n\n" + "\n\n".join(notes)

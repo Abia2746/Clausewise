@@ -233,7 +233,7 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User, has_input: b
 
         if audit.provider == "statutory-screen" and audit.status == "refused":
             st.subheader("Contract analysis")
-            st.warning("Statutory review paused")
+            st.warning("Original contract needed" if audit.refusal_reason == "review_as_input" else "Statutory review paused")
             C.statutory_summary(audit.overall_summary)
             if has_input and audit.refusal_reason == "governing_law_conflict" and (audit.review_reason or "").startswith("For an English-language Québec"):
                 st.button("Review this as a Québec lawyer engagement", on_click=_request_quebec_review)
@@ -354,7 +354,7 @@ def page_audit(tenant: Tenant, user: User) -> None:
             document = None
 
     with tab_paste:
-        pasted = st.text_area("Contract text", height=220, key="paste-text")
+        pasted = st.text_area("Contract text", height=220, key="paste-text", placeholder="Paste the original agreement here.")
         if pasted.strip():
             document = DocumentInput.from_text(pasted, filename="Pasted contract text")
             source_label = "paste"

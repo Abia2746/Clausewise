@@ -176,3 +176,20 @@ def test_switch_from_paused_report_to_structured_quebec_review(ui):
 def test_express_prohibition_is_not_unrestricted_withdrawal():
     result = law.review("The lawyer may not terminate at any time.", law.RETAINER, jurisdiction=law.QUEBEC)
     assert not result.findings
+
+
+@pytest.mark.parametrize("jurisdiction,profile", [("England and Wales", law.SERVICES), (law.QUEBEC, law.RETAINER)])
+def test_report_pasted_back_is_not_contract_evidence(jurisdiction, profile):
+    contract = ("The Client pays for authorized hours until receipt of notice.\n"
+                "This agreement is governed by the laws of the Province of Quebec.")
+    previous = law.review(contract, law.SERVICES)
+    result = law.review(previous.summary, profile, jurisdiction=jurisdiction)
+    assert result.status == "refused" and result.refusal_reason == "review_as_input"
+    assert not result.findings and "Payment on termination" not in result.summary
+    assert "original contract" in result.review_reason
+
+
+def test_quoted_contract_still_offers_quebec_route():
+    result = law.review("Clause 8 reads “This agreement is governed by the laws of the Province of Quebec”.", law.SERVICES)
+    assert result.review_reason.startswith("For an English-language Québec")
+    assert "””" not in result.summary
