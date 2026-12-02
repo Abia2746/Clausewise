@@ -155,3 +155,24 @@ def test_quebec_pack_limits():
     assert review("This agreement is governed by English law.").status == "refused"
     with pytest.raises(ValueError):
         law.review("The lawyer may withdraw.", law.GOODS, jurisdiction=law.QUEBEC)
+
+
+def test_switch_from_paused_report_to_structured_quebec_review(ui):
+    signup(ui)
+    ui.radio[0].set_value("Conventional contract law").run()
+    ui.selectbox[0].set_value("England and Wales").run()
+    ui.selectbox[1].set_value(law.SERVICES)
+    ui.text_area[0].set_value("Either party may terminate at any time by written notice. "
+                              "The client pays for authorized hours.\nThis agreement is governed by the laws of Quebec.")
+    button(ui, "Run conventional review").click().run()
+    button(ui, "Review this as a Québec lawyer engagement").click().run()
+    assert not ui.exception
+    result = [item.value for item in ui.markdown]
+    assert result.count("**Rule**") == 2 and result.count("**Proposed amendment**") == 2
+    assert any("serious reasons" in item for item in result)
+    assert ui.selectbox[0].value == law.QUEBEC
+
+
+def test_express_prohibition_is_not_unrestricted_withdrawal():
+    result = law.review("The lawyer may not terminate at any time.", law.RETAINER, jurisdiction=law.QUEBEC)
+    assert not result.findings

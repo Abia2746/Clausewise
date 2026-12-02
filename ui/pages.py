@@ -215,7 +215,13 @@ def _jurisdiction_selector(key: str) -> str:
     return codes[labels.index(chosen)]
 
 
-def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
+def _request_quebec_review() -> None:
+    st.session_state["legal-law"] = english_law.QUEBEC
+    st.session_state["legal-profile"] = english_law.RETAINER
+    st.session_state["run-quebec"] = True
+
+
+def _render_audit_result(audit_id: str, tenant: Tenant, user: User, has_input: bool = False) -> None:
     """The shared result view used by both the audit page and the repository."""
     with session_scope() as session:
         audit = get_audit(session, tenant.id, audit_id)
@@ -228,8 +234,11 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
         if audit.provider == "statutory-screen" and audit.status == "refused":
             st.subheader("Contract analysis")
             st.warning("Statutory review paused")
-            st.write(audit.overall_summary)
-            st.write(audit.review_reason)
+            C.statutory_summary(audit.overall_summary)
+            if has_input and audit.refusal_reason == "governing_law_conflict" and (audit.review_reason or "").startswith("For an English-language Québec"):
+                st.button("Review this as a Québec lawyer engagement", on_click=_request_quebec_review)
+            else:
+                st.write(audit.review_reason)
             return
 
         if audit.status == "refused":
@@ -242,9 +251,9 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
         else:
             if audit.provider == "statutory-screen":
                 st.subheader("Contract analysis")
-                st.write(audit.overall_summary)
+                C.statutory_summary(audit.overall_summary)
                 for index, finding in enumerate(findings, 1):
-                    C.finding_card(finding, index)
+                    C.statutory_finding(finding, index)
                 _render_signoff(audit, tenant, user)
                 return
             C.audit_header(audit, contract)
@@ -322,9 +331,9 @@ def page_audit(tenant: Tenant, user: User) -> None:
     legal = mode == "Conventional contract law"
     profile = None
     if legal:
-        jurisdiction = st.selectbox("Governing law", ["England and Wales", english_law.QUEBEC, "Other or unknown"], index=None)
+        jurisdiction = st.selectbox("Governing law", ["England and Wales", english_law.QUEBEC, "Other or unknown"], index=None, key="legal-law")
         profiles = (english_law.RETAINER,) if jurisdiction == english_law.QUEBEC else english_law.PROFILES
-        profile = st.selectbox("Parties and contract type", profiles, index=None)
+        profile = st.selectbox("Parties and contract type", profiles, index=None, key="legal-profile")
         st.caption("English-language lawyer engagements: withdrawal and fees." if jurisdiction == english_law.QUEBEC else "Scope: selected liability, copyright assignment and consumer variation clauses. Check the governing law and the parties before running.")
 
     else:
@@ -362,6 +371,7 @@ def page_audit(tenant: Tenant, user: User) -> None:
         jurisdiction = st.selectbox("Jurisdiction overlay", list(JURISDICTION_PACKS))
     submitted = st.button("Run conventional review" if legal else "Run Shari'ah review",
                           type="primary", use_container_width=True)
+    submitted = st.session_state.pop("run-quebec", False) or submitted
     if submitted and legal and (jurisdiction not in ("England and Wales", english_law.QUEBEC) or not profile):
         st.warning("Choose a supported governing law and confirm the party type. Other governing laws are outside this rule pack.")
         return
@@ -409,7 +419,7 @@ def page_audit(tenant: Tenant, user: User) -> None:
     active = st.session_state.get("active_audit")
     if active and st.session_state.get("active_mode", mode) == mode:
         st.divider()
-        _render_audit_result(active, tenant, user)
+        _render_audit_result(active, tenant, user, has_input=bool(uploaded or pasted.strip()))
 
 
 def _library_labels(tenant: Tenant) -> list[str]:

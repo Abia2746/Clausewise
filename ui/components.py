@@ -168,6 +168,46 @@ def audit_header(audit: Any, contract: Any) -> None:
     st.caption(" · ".join(bits))
 
 
+def statutory_finding(finding: Any, index: int) -> None:
+    with st.container(border=True):
+        rule, split, application = finding.rationale.partition("\n\n")
+        qc_memo = split and (finding.standard_id or "").startswith("Québec lawyers")
+        title = finding.standard_title if qc_memo else finding.standard_id
+        st.markdown(f"#### {index}. {title}")
+        if finding.clause_ref:
+            st.caption(f"Clause {finding.clause_ref}")
+        st.markdown("**Contract wording**")
+        st.text(finding.clause_excerpt)
+        st.markdown("**Rule**")
+        source = finding.citation_ref
+        if source.startswith(("https://www.legislation.gov.uk/", "https://www.legisquebec.gouv.qc.ca/")):
+            st.markdown(f"[{finding.standard_id}]({source})")
+        else:
+            st.write(finding.standard_id)
+        if split:
+            st.write(rule)
+        st.markdown("**Application to this clause**")
+        st.write(application if split else finding.rationale)
+        if finding.remedial_wording != application:
+            st.markdown("**Proposed amendment**" if qc_memo else "**Drafting action**")
+            st.write(finding.remedial_wording)
+
+
+def statutory_summary(summary: str) -> None:
+    main, separator, notes = summary.partition("\n\nDrafting observations")
+    st.write(main)
+    if separator:
+        st.markdown("#### Drafting observations")
+        _, _, body = notes.partition("\n\n")
+        for observation in body.split("\n\n"):
+            heading, dash, detail = observation.partition(" — ")
+            if dash:
+                st.markdown(f"**{heading}**")
+                st.text(detail)
+            else:
+                st.text(observation)
+
+
 def finding_card(finding: Any, index: int) -> None:
     severity = (finding.severity or "medium").lower()
     icon = SEVERITY_ICON.get(severity, "⚪")

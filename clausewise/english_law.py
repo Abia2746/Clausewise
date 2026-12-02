@@ -71,22 +71,28 @@ def retainer_findings(text: str) -> list[EngineFinding]:
     findings = []
     checks = (
         (r"(?:either party|(?:the )?lawyer|both parties).{0,90}?(?:terminate|withdraw|cease acting).{0,80}?(?:at any time|without cause)",
-         "48", 10, "Withdrawal", "The wording appears to let the lawyer end the engagement at will. Section 48 limits discretionary withdrawal to serious reasons and appropriate timing. Check any qualifications elsewhere and whether proceedings are underway.",
-         "Separate the client's termination right from the lawyer's withdrawal provision. Address grounds, timing and protection of the client's pending deadlines."),
+         "48", 10, "Narrow the lawyer’s right to withdraw",
+         "A Québec lawyer who chooses to withdraw must have serious reasons and must avoid doing so at an inopportune time.",
+         "The withdrawal language appears to give the lawyer an unrestricted exit. Written notice tells the client how the engagement ends; it does not supply a serious reason or resolve whether the timing would leave the client exposed before a deadline. Read any qualifications elsewhere in the engagement before reaching a conclusion.",
+         "The Client may end this engagement by written notice. The Lawyer may withdraw only as permitted or required by applicable law and professional obligations. For discretionary withdrawal, the Lawyer must have serious reasons and the timing must be appropriate."),
         (r"authori[sz]ed hours|hourly rate|legal fees|disbursements",
-         "99", 19, "Fees", "This term sets part of the financial arrangement. Section 99 addresses advance information and client agreement, subject to the already-informed exception, and updates about significant anticipated cost changes. The text alone cannot establish what the lawyer explained.",
-         "Identify the hourly rate, approval process, disbursements and how changes in anticipated cost will be communicated. Check the engagement correspondence for the client's agreement."),
+         "99", 19, "Clarify the financial terms",
+         "Before accepting an engagement, the lawyer must give the client useful information about the financial terms and obtain agreement, subject to the already-informed exception. The lawyer must also report circumstances that could significantly change the anticipated cost.",
+         "Compare the quoted fee language with the agreed rate, the budget and any fee schedule. Where payment depends on authorised hours, identify who approved them and when. The agreement alone cannot establish what the client was told.",
+         "Before work begins, the parties will record the hourly rate, the person authorised to approve additional work and the agreed expenses. The Lawyer will inform the Client of circumstances likely to change the expected cost significantly."),
     )
-    for pattern, section, page, topic, explanation, action in checks:
+    for pattern, section, page, topic, rule, explanation, action in checks:
         for match in re.finditer(pattern, text, re.I):
             start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start())) + 1
             end = re.search(r"[.\n]|$", text[match.end():])
             excerpt = text[start:match.end() + end.end()].strip()
+            if section == "48" and re.search(r"\b(?:may not|must not|cannot|shall not|never)\s+(?:terminate|withdraw|cease acting)", match.group(), re.I):
+                continue
             findings.append(EngineFinding(clause_ref=clause_ref_at(text, match.start()),
                 clause_excerpt=excerpt, issue_type="Statutory review", severity="advisory",
                 standard_id=f"Québec lawyers' code s.{section}", standard_title=topic,
                 citation_ref=f"{QC_SOURCE}#page={page}", citation_status="cited",
-                rationale=explanation, remedial_wording=action, detected_by="rule"))
+                rationale=rule + "\n\n" + explanation, remedial_wording=action, detected_by="rule"))
             break
     return findings
 
@@ -112,7 +118,7 @@ def review(text: str, profile: str, truncated: bool = False, jurisdiction: str =
     if profile not in ((RETAINER,) if qc else PROFILES):
         raise ValueError("Select a supported contract and party type.")
     result = redact(text)
-    outcome = AuditOutcome(status="succeeded", provider="statutory-screen", model="QC-retainer-v1" if qc else "EW-contract-v1",
+    outcome = AuditOutcome(status="succeeded", provider="statutory-screen", model="QC-retainer-v2" if qc else "EW-contract-v1",
                            risk_status="Unassessed", redaction_note=result.summary(),
                            review_reason="Check definitions, cross-references, exceptions and the full agreement with a qualified reviewer.")
     if truncated or not result.text.strip():
@@ -161,7 +167,9 @@ def review(text: str, profile: str, truncated: bool = False, jurisdiction: str =
                     clause_excerpt=clause, issue_type="Statutory review", severity="advisory",
                     standard_id=rule.reference, standard_title="England and Wales",
                     citation_ref="https://www.legislation.gov.uk/ukpga/" + rule.path,
-                    citation_status="cited", rationale=("Check whether the term excludes liability or preserves it. " if rule.requires_limit else "") + rule.test,
+                    citation_status="cited", rationale=rule.test + "\n\n" + (
+                        f"The wording “{LIMIT.search(clause).group()}” appears alongside “{re.search(rule.subject, clause, re.I).group()}”. Read the full provision and any exceptions to establish whether it removes, caps or preserves liability."
+                        if rule.requires_limit else rule.action),
                     remedial_wording=rule.action, detected_by="rule"))
     _, _, outcome.counts = score_findings(outcome.findings)
     checked = ", ".join(rule.reference for rule in RULES if profile in rule.profiles)

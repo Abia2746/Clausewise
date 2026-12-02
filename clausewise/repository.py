@@ -448,7 +448,7 @@ def execute_audit(
         provider=active_provider.name if active_provider else "statutory-screen",
         model=settings.active_model,
         prompt_version="local-rules" if legal_profile else PROMPT_VERSION,
-        standards_version=("QC-retainer-v1" if jurisdiction == "Québec" else "EW-contract-v1") if legal_profile else STANDARDS_REGISTRY_VERSION,
+        standards_version=("QC-retainer-v2" if jurisdiction == "Québec" else "EW-contract-v1") if legal_profile else STANDARDS_REGISTRY_VERSION,
         temperature=settings.llm_temperature,
         source_label=source_label,
         idempotency_key=idempotency_key,
