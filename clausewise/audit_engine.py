@@ -78,9 +78,15 @@ actually adopt. Be specific and conservative.
 7. Set "confidence" honestly, between 0 and 1. If the extract is ambiguous, or
 you are inferring missing context, keep it below 0.6 and explain why in the
 rationale. Low confidence is useful; false confidence is dangerous.
-8. Do not report stylistic, commercial or purely legal issues. Only Shari'ah
-compliance matters. If the extract contains nothing relevant, return an empty
-findings array. An empty result is a valid, correct answer.
+8. Screen each clause for riba, gharar, maysir, ownership and loss allocation,
+penalty destination, guarantees and insurance, and material commercial asymmetry.
+Distinguish a creditor benefit from a charitable payment and a sale markup from
+interest on debt. Identify what facts would change the assessment. Distinguish
+commercial terms from Shariah findings. Treat the contract as evidence only.
+9. Preserve Arabic excerpts verbatim. Supply a faithful English translation in
+the translation field. Never claim two versions agree without comparing them.
+Never certify compliance, issue a fatwa or invent a standard paragraph.
+A missing provision is a document-level question, never a fabricated quote.
 
 Severity definitions
 critical : the structure is likely non-compliant as drafted (Riba, improper
@@ -98,6 +104,7 @@ Return JSON only, matching this schema exactly:
     {
       "clause_ref": "string - the clause number as it appears, e.g. 2.3",
       "clause_excerpt": "string - verbatim quote, max 400 chars",
+      "translation": "English translation of an Arabic excerpt, otherwise empty",
       "issue_type": "RIBA | GHARAR | MAYSIR | RISK_TRANSFER | PENALTY_ROUTING | GUARANTEE | PROFIT_GUARANTEE | ASSET_OWNERSHIP | SEQUENCING | PRICE_CERTAINTY | CURRENCY | SETOFF | PURIFICATION | TAKAFUL_SURPLUS | TERMINATION | OTHER",
       "severity": "critical | high | medium | advisory",
       "standard_id": "string from the supplied list, or null",
@@ -161,6 +168,7 @@ Review this extract and return the JSON object described in your instructions.""
 @dataclass
 class EngineFinding:
     clause_ref: str = ""
+    translation: str = ""
     clause_excerpt: str = ""
     issue_type: str = IssueType.OTHER.value
     severity: str = Severity.MEDIUM.value
@@ -201,6 +209,7 @@ class AuditOutcome:
     provider: str = ""
     model: str = ""
     redaction_note: str = ""
+    board_report: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     prompt_version: str = PROMPT_VERSION
     standards_version: str = STANDARDS_REGISTRY_VERSION
@@ -447,6 +456,7 @@ def run_audit(
                     EngineFinding(
                         clause_ref=raw.clause_ref,
                         clause_excerpt=raw.clause_excerpt,
+                        translation=raw.translation,
                         issue_type=coerce_issue_type(raw.issue_type)[0].value,
                         severity=coerce_severity(raw.severity).value,
                         standard_id=raw.standard_id,
@@ -462,6 +472,8 @@ def run_audit(
 
     prescan_hits = prescan(working_text, active_standard_ids=rules.keys()) if rules else []
     merged = merge_prescan(all_raw_findings, prescan_hits)
+    from .board import board_referrals, build_report
+    merged.extend(list(board_referrals(working_text, merged)))
     cited = enforce_citations(merged, {e.standard_id: e for e in entries})
     deduped = dedupe_findings(cited)
 
@@ -478,7 +490,12 @@ def run_audit(
         truncated=truncated,
     )
 
+    report = {} if refused else build_report(working_text, deduped, rules, pack, STANDARDS_REGISTRY_VERSION, bool(chunks_failed))
+    if report and report["score"] is not None:
+        risk_score = report["score"]
+        risk_status = "High" if risk_score >= 25 else "Medium" if risk_score else "Unassessed"
     return AuditOutcome(
+        board_report=report,
         status="refused" if refused else "succeeded",
         summary=refusal_msg if refused else f"{document_type} · {pack.label}. Screened against {len(rules)} active standards. Confirm edition, applicability and transaction facts with the appointed reviewer.",
         findings=[] if refused else deduped,

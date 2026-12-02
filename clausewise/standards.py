@@ -577,29 +577,11 @@ def clause_ref_at(text: str, position: int) -> str:
 
 
 def _excerpt(text: str, start: int, end: int, radius: int = 140) -> str:
-    """Quoted context around a match, snapped to word boundaries.
-
-    The reviewer has to be able to see the clause in context, but an excerpt that
-    begins "rred payment basis" or ends "…maintenance and ow" reads as a bug and
-    undermines trust in the citation next to it. Snap outward/inward to spaces and
-    mark truncation with an ellipsis.
-    """
-    lo = max(start - radius, 0)
-    hi = min(end + radius, len(text))
-
-    if lo > 0:
-        space = text.find(" ", lo)
-        if space != -1 and space < start:
-            lo = space + 1
-    if hi < len(text):
-        space = text.rfind(" ", start, hi)
-        if space != -1 and space > end:
-            hi = space
-
-    snippet = re.sub(r"\s+", " ", text[lo:hi]).strip()
-    prefix = "…" if lo > 0 else ""
-    suffix = "…" if hi < len(text) else ""
-    return f"{prefix}{snippet}{suffix}"
+    """Keep verbatim evidence inside the line containing the trigger."""
+    lo = max(text.rfind("\n", 0, start) + 1, start - radius)
+    newline = text.find("\n", end)
+    hi = min(newline if newline >= 0 else len(text), end + radius)
+    return text[lo:hi].strip()
 
 
 def prescan(text: str, active_standard_ids: Optional[Iterable[str]] = None) -> list[PreScanHit]:

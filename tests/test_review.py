@@ -258,3 +258,56 @@ def test_conventional_ui_persists_negotiation_brief(ui):
     assert not ui.exception and any(e.value == "Commercial review" for e in ui.subheader)
     assert any("One-sided changes" in e.value for e in ui.markdown)
     assert any("Fallback position" in e.value for e in ui.markdown)
+
+
+def test_public_board_demo_requires_no_credentials(ui):
+    button(ui, "Explore a sample board review").click().run()
+    assert not ui.exception
+    assert {s.value for s in ui.subheader} >= {"1. Executive summary","2. Clause audit","6. Disclaimer"}
+    from clausewise.db import session_scope
+    from clausewise.models import Contract, UsageEvent
+    with session_scope() as session:
+        assert session.query(Contract).count() == session.query(UsageEvent).count() == 0
+
+
+def test_board_exact_evidence_and_scoring():
+    from ui.pages import SAMPLE_CONTRACT
+    report = run_audit(SAMPLE_CONTRACT, provider=HeuristicProvider()).board_report
+    rows = report["rows"]
+    assert rows and all(row["quote"] in SAMPLE_CONTRACT and row["clause"] for row in rows)
+    weights = {"Critical Issue Requiring Board Review":25,"Potential Issue":15,"Needs Board Review":7}
+    assert report["score"] == min(100,sum(weights[row["severity"]] for row in rows))
+    assert report["library"] > 0 and report["overlay"] == "GLOBAL"
+
+
+def test_arabic_referral_preserves_source_and_bilingual_disagreement():
+    doc = "1. Price: USD 500.\n١. الثمن ٦٠٠ دولار.\n٢. تستحق فوائد على المبلغ المتأخر"
+    result = run_audit(doc, provider=HeuristicProvider(), jurisdiction="UK")
+    report = result.board_report
+    assert report["differences"] and "600" in report["differences"][0]
+    row, = report["rows"]
+    assert row["quote"] in doc and row["translation"] == "Interest is due on the overdue amount."
+    assert row["clause"] == "C3" and "manual board check" in row["reference"]
+    assert report["score"] == 7
+
+
+def test_empty_arabic_screen_withholds_score():
+    result = run_audit("اتفق الطرفان على هذا النص.",provider=HeuristicProvider())
+    assert result.board_report["score"] is None
+
+
+def test_report_confidence_boundary():
+    from clausewise.board import build_report
+    from clausewise.audit_engine import EngineFinding
+    from clausewise.standards import get_pack
+    f = EngineFinding(clause_excerpt="example",confidence=.39,severity="critical")
+    record = build_report("example",[f],{},get_pack("GLOBAL"),"test")
+    assert len(record["observations"]) == 1 and not record["rows"] and record["score"] == 0
+
+
+def test_negotiation_prioritises_material_terms_over_renewal():
+    from clausewise.commercial import build_memo
+    doc = "The agreement automatically renews.\nThe forum is selected solely by the provider."
+    memo = build_memo(doc,"Client / buyer","","renewal","England and Wales",[])
+    assert memo["priorities_list"][0] == "Choice of forum by one party"
+    assert memo["requests"][0] == memo["issues"][1]["amendment"]

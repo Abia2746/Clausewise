@@ -424,7 +424,19 @@ def commercial_memo(memo: dict) -> None:
             st.text(f"{i}. {item}")
         with st.expander("Draft negotiation email"):
             st.text("Thank you for the draft. Before signature, could we agree the following points?\n\n"
-                    + "\n".join(f"• {item}" for item in actions)
+                    + "\n".join(f"• {item}" for item in memo.get("requests", actions))
                     + "\n\nPlease send the revised wording or your preferred alternative.")
     else:
         st.write("No negotiation items identified within these checks. A signing recommendation needs a wider review.")
+
+
+def shariah_board_report(report):
+    from clausewise.board import sections
+    for heading, fields in sections(report):
+        st.subheader(heading)
+        for label, value in fields:
+            st.markdown(f"**{label}**")
+            if label == "Rule":
+                st.write(value)
+            else:
+                st.text(value)

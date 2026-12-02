@@ -34,6 +34,38 @@ CHECKS = (
      "A missed notice window may commit the parties to another paid term. Check renewal price, period and cancellation mechanics.",
      "Renewal requires written agreement by both parties before the current term expires.",
      "Allow renewal if the supplier gives a reminder stating the renewal price, deadline and cancellation method."),
+    ("High", "Discretionary acceptance", r"acceptance.{0,65}sole discretion",
+     "Payment can depend on a subjective approval even when the work meets specification.",
+     "The Client shall review the deliverable against the written specification within ten business days and identify material nonconformities in writing.",
+     "Allow a longer review period with escalation to an independent assessor."),
+    ("High", "Assignment of existing tools", r"assigns? (?:all |its )*(?:background|pre-existing) intellectual property",
+     "The supplier could lose tools already used on other projects.",
+     "Each party retains its pre-existing materials. The Client receives an ongoing licence to embedded materials sufficient to use the agreed deliverables.",
+     "Schedule the retained tools and separately price any agreed transfer."),
+    ("High", "Unrestricted disclosure", r"may disclose confidential information to any third party",
+     "Disclosure could extend beyond people delivering the engagement.",
+     "Limit disclosure to authorised recipients who need access and owe confidentiality duties, subject to legally required disclosures.",
+     "Identify approved recipients by name and require equivalent written duties."),
+    ("High", "Open-ended exclusivity", r"exclusive(?:ly| services)?.{0,55}(?:in perpetuity|indefinitely)",
+     "The restriction could prevent later work long after this engagement ends.",
+     "Exclusivity expires on completion and applies only to the named accounts and services in the order.",
+     "Agree a fixed sunset and a minimum purchase commitment."),
+    ("Medium", "Absolute performance warranty", r"(?:warrants?|guarantees?).{0,65}(?:error.free|uninterrupted)",
+     "Any interruption could trigger a claim even if the supplier met the specification.",
+     "The Provider warrants material conformity with the specification and shall promptly correct material defects, without limiting mandatory rights.",
+     "Use a measurable service level and an agreed remedy for repeated failures."),
+    ("Medium", "Indefinite suspension", r"force majeure.{0,90}indefinitely",
+     "A lengthy disruption could leave the buyer committed without delivery.",
+     "The affected party shall give prompt notice and mitigate the disruption. Either party may terminate affected services after thirty days of interruption.",
+     "Agree a longer period with an interim right to obtain substitute supply."),
+    ("High", "Choice of forum by one party", r"(?:forum|venue|court).{0,65}(?:selected|chosen) solely by",
+     "The other party could select an expensive or inaccessible forum after a dispute arises.",
+     "The parties shall agree the dispute forum in writing before execution, subject to mandatory rules.",
+     "Identify two acceptable forums and specify which disputes each may hear."),
+    ("High", "Indemnity regardless of fault", r"indemnif.{0,100}regardless of fault",
+     "The indemnifier could bear losses caused by the protected party.",
+     "Each party shall indemnify the other against third-party claims to the extent caused by its own negligence or wilful misconduct.",
+     "Limit the indemnity to named risks and agree defence and settlement controls."),
 )
 
 
@@ -52,6 +84,11 @@ def build_memo(text, role, value, priorities, jurisdiction, findings):
             if not re.search(pattern, line, re.I):
                 continue
             match = re.search(pattern, line, re.I)
+            if re.search(r"(?:shall not|will not|must not|may not|no)\s+$",line[:match.start()],re.I):
+                continue
+            if jurisdiction == "Québec" and title == "Uncapped liability":
+                amendment = "Nothing in this agreement restricts civil liability for the lawyer’s performance of the mandate."
+                fallback = "Clarify the scope of services and how a client may report a claim."
             excerpt = line[max(0, match.start()-120):match.end()+180]
             if title == "Payment on termination":
                 if role == "Client / buyer":
@@ -80,15 +117,20 @@ def build_memo(text, role, value, priorities, jurisdiction, findings):
         if not re.search(re.escape(term) + r"\s+(?:means|is defined as)", text, re.I):
             hygiene.append("Locate definition or verify ordinary meaning: " + term)
     priority_terms = set(re.findall(r"[a-z]{4,}", priorities.lower()))
-    priorities_list = list(dict.fromkeys([f.standard_title for f in findings if f.standard_title] +
-                                         [i["title"] for i in issues] + [g[0] for g in gaps]))
-    priorities_list.sort(key=lambda title: -len(priority_terms.intersection(title.lower().split())))
-    priorities_list = priorities_list[:3]
+    severity_weights = {"critical":9,"high":7,"medium":5,"advisory":3}
+    positions = [(severity_weights.get(f.severity,3), f.standard_title if jurisdiction == "Québec" else f.standard_id, f.remedial_wording) for f in findings]
+    positions.extend((7 if issue["rank"] == "High" else 5, issue["title"], issue["amendment"]) for issue in issues)
+    positions.extend((4,title,wording) for title, _, wording in gaps)
+    positions.sort(key=lambda pos: (-pos[0], -len(priority_terms.intersection(pos[1].lower().split()))))
+    proposals = {}
+    for _, title, wording in positions:
+        proposals.setdefault(title, wording)
+    priorities_list = list(proposals)[:3]
     scored = [7 if i["rank"] == "High" else 5 for i in issues]
     scored.extend({"critical": 9, "high": 7, "medium": 5, "advisory": 3}.get(f.severity, 3) for f in findings)
     if gaps:
         scored.append(4)
     score = max(scored, default=None)
-    return dict(score=score, role=role, value=redact(value).text, priorities=redact(priorities).text, jurisdiction=jurisdiction,
+    return dict(requests=[proposals[k] for k in priorities_list], score=score, role=role, value=redact(value).text, priorities=redact(priorities).text, jurisdiction=jurisdiction,
                 law=laws[:4], forum=forums[:4], coverage=coverage, hygiene=hygiene[:25], issues=issues, gaps=gaps,
                 priorities_list=priorities_list)

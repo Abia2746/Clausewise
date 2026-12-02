@@ -35,6 +35,7 @@ class FindingSchema(BaseModel):
     """
 
     clause_ref: str = ""
+    translation: str = ""
     clause_excerpt: str = ""
     issue_type: str = "OTHER"
     severity: str = "medium"

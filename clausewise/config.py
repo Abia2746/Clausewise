@@ -28,7 +28,7 @@ UPLOAD_DIR = VAR_DIR / "uploads"
 
 # Bumped whenever the prompt or the standards registry changes. Stamped onto
 # every audit so a report can always be reproduced and defended later.
-PROMPT_VERSION = "2026-12-aaoifi-v3"
+PROMPT_VERSION = "2026-12-board-v4"
 STANDARDS_REGISTRY_VERSION = "2026-10-01"
 
 DISCLAIMER_TEXT = (
@@ -107,7 +107,7 @@ class Settings:
     llm_timeout_seconds: int = field(default_factory=lambda: _env_int("LLM_TIMEOUT_SECONDS", 90))
     llm_max_retries: int = field(default_factory=lambda: _env_int("LLM_MAX_RETRIES", 3))
     llm_max_output_tokens: int = field(default_factory=lambda: _env_int("LLM_MAX_OUTPUT_TOKENS", 8192))
-    llm_temperature: float = field(default_factory=lambda: _env_float("LLM_TEMPERATURE", 0.0))
+    llm_temperature: float = field(default_factory=lambda: _env_float("LLM_TEMPERATURE", 0.1))
     # Confidence floor. Below this the audit refuses rather than guesses.
     llm_min_confidence: float = field(default_factory=lambda: _env_float("LLM_MIN_CONFIDENCE", 0.55))
     global_monthly_budget_usd: float = field(default_factory=lambda: _env_float("GLOBAL_MONTHLY_BUDGET_USD", 500.0))

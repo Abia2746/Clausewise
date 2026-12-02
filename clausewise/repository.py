@@ -420,6 +420,10 @@ def execute_audit(
     cached = _lookup_cached_audit(session, tenant, contract, resolved_library) if use_cache else None
     if cached is not None:
         clone = _clone_from_cache(session, tenant, contract, cached, user_id=user_id)
+        from .models import CommercialMemo
+        previous = session.get(CommercialMemo, cached.id)
+        if previous:
+            session.add(CommercialMemo(audit_id=clone.id, content=previous.content))
         record_usage(
             session,
             tenant_id=tenant.id,
@@ -535,6 +539,10 @@ def execute_audit(
         from .models import CommercialMemo
         content = build_memo(document.text, client_role, contract_value, priorities, jurisdiction, outcome.findings)
         session.add(CommercialMemo(audit_id=audit.id, content=content))
+
+    if outcome.board_report:
+        from .models import CommercialMemo
+        session.add(CommercialMemo(audit_id=audit.id, content={"board": outcome.board_report}))
 
     billable = 1 if outcome.status == "succeeded" else 0
     record_usage(

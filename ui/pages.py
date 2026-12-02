@@ -86,6 +86,8 @@ def render_auth() -> None:
         st.title("Review a contract")
         st.write("Choose Shari'ah standards screening or conventional screening for England and Wales or Québec lawyer engagements. "
                  "Inspect the clauses, applicable rules and questions for your reviewer.")
+        if st.button("Explore a sample board review"):
+            st.session_state["board-demo"] = True
         if settings.billing_enabled or settings.sales_calendar_url:
             st.caption("Prefer a walkthrough? Use the **Talk to us** tab after signing in.")
 
@@ -118,6 +120,19 @@ def render_auth() -> None:
                         st.caption("Password requires 12 characters, upper and lowercase letters, and a digit.")
                         if st.form_submit_button("Create account", type="primary", use_container_width=True):
                             _do_signup(company, email, password, full_name)
+
+
+    if st.session_state.get("board-demo"):
+        from clausewise.audit_engine import run_audit
+        from clausewise.providers import HeuristicProvider
+        outcome = run_audit(SAMPLE_CONTRACT, provider=HeuristicProvider())
+        st.header("Worked example · Islamic trade facility")
+        with st.expander("Read the fictional agreement"):
+            st.text(SAMPLE_CONTRACT)
+        if outcome.board_report:
+            C.shariah_board_report(outcome.board_report)
+        else:
+            st.warning(outcome.summary)
 
 
 def _do_login(email: str, password: str) -> None:
@@ -261,6 +276,19 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User, has_input: b
                 memo = session.get(CommercialMemo, audit.id)
                 if memo:
                     C.commercial_memo(memo.content)
+                _render_signoff(audit, tenant, user)
+                return
+            from clausewise.models import CommercialMemo
+            record = session.get(CommercialMemo, audit.id)
+            if record and record.content.get("board"):
+                from clausewise.board import sections
+                report = record.content["board"]
+                C.shariah_board_report(report)
+                if plan_allows(tenant.plan, Feature.PDF_EXPORT):
+                    paper = "\n\n".join(heading + "\n" + "\n".join(f"{k}: {v}" for k,v in fields)
+                                          for heading, fields in sections(report))
+                    st.download_button("Download board working paper", paper, "board-review.txt", "text/plain")
+                C.export_controls(audit=audit, contract=contract, findings=findings, tenant=tenant, user=user)
                 _render_signoff(audit, tenant, user)
                 return
             C.audit_header(audit, contract)
