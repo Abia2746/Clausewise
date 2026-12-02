@@ -381,6 +381,7 @@ def execute_audit(
     user_id: Optional[str] = None,
     library_id: Optional[str] = None,
     jurisdiction: str = "GLOBAL",
+    legal_profile: Optional[str] = None,
     source_label: str = "upload",
     provider: Optional[LLMProvider] = None,
     idempotency_key: Optional[str] = None,
@@ -403,10 +404,13 @@ def execute_audit(
     if enforce_quota:
         enforce_audit_quota(tenant.plan, usage_this_period(session, tenant.id))
 
-    resolved_library = resolve_library(session, tenant, library_id)
+    if legal_profile is not None and jurisdiction != "England and Wales":
+        raise ValueError("Unsupported governing law for statutory screening")
+    resolved_library = None if legal_profile else resolve_library(session, tenant, library_id)
+    use_cache = not legal_profile and jurisdiction == "GLOBAL" and settings.cache_identical_documents and tenant.plan != Plan.FREE.value
     contract = create_contract(session, tenant, document, user_id=user_id)
 
-    cached = _lookup_cached_audit(session, tenant, contract, resolved_library)
+    cached = _lookup_cached_audit(session, tenant, contract, resolved_library) if use_cache else None
     if cached is not None:
         clone = _clone_from_cache(session, tenant, contract, cached, user_id=user_id)
         record_usage(
@@ -433,7 +437,7 @@ def execute_audit(
 
     from .providers import get_provider
 
-    active_provider = provider or get_provider(tenant.llm_provider_override)
+    active_provider = None if legal_profile else (provider or get_provider(tenant.llm_provider_override))
 
     audit = Audit(
         tenant_id=tenant.id,
@@ -441,10 +445,10 @@ def execute_audit(
         requested_by=user_id,
         library_id=resolved_library,
         status="running",
-        provider=active_provider.name,
+        provider=active_provider.name if active_provider else "statutory-screen",
         model=settings.active_model,
-        prompt_version=PROMPT_VERSION,
-        standards_version=STANDARDS_REGISTRY_VERSION,
+        prompt_version="local-rules" if legal_profile else PROMPT_VERSION,
+        standards_version="EW-contract-v1" if legal_profile else STANDARDS_REGISTRY_VERSION,
         temperature=settings.llm_temperature,
         source_label=source_label,
         idempotency_key=idempotency_key,
@@ -455,14 +459,18 @@ def execute_audit(
 
     started = time.perf_counter()
     try:
-        outcome: AuditOutcome = run_audit(
-            document.text,
-            provider=active_provider,
-            document_type=document.document_type,
-            library_id=resolved_library,
-            jurisdiction=jurisdiction,
-            truncated=document.truncated,
-        )
+        if legal_profile:
+            from .english_law import review
+            outcome = review(document.text, legal_profile, document.truncated)
+        else:
+            outcome: AuditOutcome = run_audit(
+                document.text,
+                provider=active_provider,
+                document_type=document.document_type,
+                library_id=resolved_library,
+                jurisdiction=jurisdiction,
+                truncated=document.truncated,
+            )
     except Exception as exc:
         audit.status = "failed"
         audit.error = str(exc)[:2000]
@@ -533,7 +541,7 @@ def execute_audit(
         },
     )
 
-    if outcome.status == "succeeded":
+    if use_cache and outcome.status == "succeeded":
         _store_cache_entry(session, tenant, contract, audit, resolved_library)
 
     log_event(

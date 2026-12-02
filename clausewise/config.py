@@ -28,7 +28,7 @@ UPLOAD_DIR = VAR_DIR / "uploads"
 
 # Bumped whenever the prompt or the standards registry changes. Stamped onto
 # every audit so a report can always be reproduced and defended later.
-PROMPT_VERSION = "2026-10-aaoifi-v2"
+PROMPT_VERSION = "2026-12-aaoifi-v3"
 STANDARDS_REGISTRY_VERSION = "2026-10-01"
 
 DISCLAIMER_TEXT = (

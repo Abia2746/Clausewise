@@ -185,7 +185,7 @@ def finding_card(finding: Any, index: int) -> None:
             if finding.standard_title:
                 cite += f" · {finding.standard_title}"
             if finding.citation_ref:
-                cite += f" ({finding.citation_ref})"
+                cite += (f" · [Read provision]({finding.citation_ref})" if finding.citation_ref.startswith("https://www.legislation.gov.uk/") else f" ({finding.citation_ref})")
             st.markdown(f"Standard cited: {cite}")
         else:
             st.markdown("Standard cited: _none matched, referred to your Shari'ah board_")
@@ -195,10 +195,10 @@ def finding_card(finding: Any, index: int) -> None:
             st.write(finding.rationale)
 
         if finding.remedial_wording:
-            st.markdown("**Suggested replacement wording**")
+            st.markdown("**Drafting action**" if finding.issue_type == "Statutory review" else "**Suggested replacement wording**")
             st.info(finding.remedial_wording)
 
-        meta = [f"Confidence {finding.confidence:.0%}"]
+        meta = [] if finding.detected_by == "rule" else [f"Model confidence {finding.confidence:.0%}"]
         meta.append("Rule-detected" if finding.detected_by == "rule" else "Model-detected")
         if finding.citation_status:
             meta.append(f"Citation: {finding.citation_status.replace('_', ' ')}")

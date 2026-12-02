@@ -105,7 +105,7 @@ def register_workspace(
 ) -> RegistrationResult:
     """Create a tenant and its first owner. Self-serve signup path."""
     settings = get_settings()
-    if not settings.allow_self_signup and str(plan) == Plan.FREE.value:
+    if not settings.allow_self_signup and plan == Plan.FREE.value:
         raise PermissionDenied("Self-serve signup is closed. Ask us for an invitation.")
 
     email = email.strip().lower()

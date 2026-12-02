@@ -46,7 +46,7 @@ reset_settings_cache()
 SETTINGS = get_settings()
 
 st.set_page_config(
-    page_title=f"{SETTINGS.brand_name} — Shari'ah contract review",
+    page_title=f"{SETTINGS.brand_name} — Contract review",
     page_icon="⚖️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -131,7 +131,7 @@ def main() -> None:
 def _render_footer() -> None:
     st.divider()
     st.caption(
-        "Clausewise Shari'ah produces assistive, machine-generated reviews. It is not a fatwa, not a "
+        "Clausewise produces assistive, machine-generated reviews. It is not a fatwa, not a "
         "Shari'ah ruling and not legal advice; compliance determinations rest with your Shari'ah board "
         "or appointed reviewer, whose sign-off is required. "
         f"Standards registry {SETTINGS.brand_name} · entries loaded: {BOOTSTRAP['library_entries']}."

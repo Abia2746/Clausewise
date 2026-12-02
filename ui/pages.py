@@ -10,6 +10,9 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import streamlit as st
+from sqlalchemy.exc import SQLAlchemyError
+
+from clausewise import english_law
 
 from clausewise import auth
 from clausewise.config import get_settings
@@ -80,36 +83,16 @@ def render_auth() -> None:
     left, right = st.columns([1.1, 1])
 
     with left:
-        st.title("Automate your Shari'ah contract risk reviews")
-        st.markdown(
-            "Upload an Islamic trade facility, a Murabahah or Ijarah agreement, a sukuk document or "
-            "an investment contract. Clausewise reads it clause by clause against a defined standards "
-            "library, cites the standard behind every finding, and proposes replacement wording."
-        )
-        st.markdown("##### What it is")
-        st.markdown(
-            "- Clause-level findings with the **standard cited** for each one\n"
-            "- **Suggested replacement wording** your drafting team can act on\n"
-            "- A **board-ready report** with a sign-off block and a reproducible audit trail\n"
-            "- Personal data **redacted before analysis**\n"
-            "- It **refuses** to give a view when it cannot be reliable"
-        )
-        st.markdown("##### What it is not")
-        st.caption(
-            "It is not a fatwa, not a Shari'ah ruling and not legal advice. Compliance determinations "
-            "rest with your Shari'ah board or appointed reviewer, whose sign-off is required."
-        )
-        st.info(
-            "No credit card for the free tier. Three reviews a month, findings on screen. "
-            "Export a board-ready report from $199/month."
-        )
+        st.title("Review a contract")
+        st.write("Choose Shari'ah standards screening or an England and Wales statutory review. "
+                 "Inspect the clauses, applicable rules and questions for your reviewer.")
         if settings.billing_enabled or settings.sales_calendar_url:
             st.caption("Prefer a walkthrough? Use the **Talk to us** tab after signing in.")
 
     with right:
         with st.container(border=True):
-            tab_in, tab_up = st.tabs(["Sign in", "Create account"])
-            with tab_in:
+            account_action = st.radio("Account access", ["Sign in", "Create account"], horizontal=True)
+            if account_action == "Sign in":
                 with st.form("login"):
                     email = st.text_input("Work email")
                     password = st.text_input("Password", type="password")
@@ -119,7 +102,7 @@ def render_auth() -> None:
                     if st.button("Continue with single sign-on", use_container_width=True):
                         st.info("Single sign-on is configured. Contact your administrator for the link.")
 
-            with tab_up:
+            else:
                 if not settings.allow_self_signup:
                     st.caption("Self-serve signup is closed on this deployment. Ask us for an invitation.")
                 else:
@@ -132,6 +115,7 @@ def render_auth() -> None:
                             type="password",
                             help="At least 12 characters, with upper, lower and a digit.",
                         )
+                        st.caption("Password requires 12 characters, upper and lowercase letters, and a digit.")
                         if st.form_submit_button("Create account", type="primary", use_container_width=True):
                             _do_signup(company, email, password, full_name)
 
@@ -141,10 +125,12 @@ def _do_login(email: str, password: str) -> None:
         with session_scope() as session:
             user = auth.authenticate(session, email=email, password=password)
             token = auth.create_session(session, user=user)
-            st.session_state["token"] = token
-            st.rerun()
+        st.session_state["token"] = token
+        st.rerun()
     except AuthError as exc:
         st.error(exc.message)
+    except SQLAlchemyError:
+        st.error("Account storage is unavailable or the request conflicted. Try signing in or retry shortly.")
 
 
 def _do_signup(company: str, email: str, password: str, full_name: str) -> None:
@@ -154,11 +140,14 @@ def _do_signup(company: str, email: str, password: str, full_name: str) -> None:
                 session, company=company, email=email, password=password, full_name=full_name
             )
             token = auth.create_session(session, user=result.user)
-            st.session_state["token"] = token
-            st.session_state["nav"] = "Review a contract"
-            st.rerun()
+        st.session_state["token"] = token
+        st.session_state["nav"] = "Review a contract"
+        st.session_state["welcome"] = True
+        st.rerun()
     except ClausewiseError as exc:
         st.error(exc.message)
+    except SQLAlchemyError:
+        st.error("Account storage is unavailable or the request conflicted. Try signing in or retry shortly.")
 
 
 def render_sidebar(tenant: Tenant, user: User) -> str:
@@ -188,7 +177,7 @@ def render_sidebar(tenant: Tenant, user: User) -> str:
         if token:
             with session_scope() as session:
                 auth.revoke_session(session, token)
-        st.session_state.pop("token", None)
+        st.session_state.clear()
         st.rerun()
     return nav
 
@@ -244,6 +233,13 @@ def _render_audit_result(audit_id: str, tenant: Tenant, user: User) -> None:
             st.error(f"This review failed: {audit.error or 'unknown error'}")
             return
         else:
+            if audit.provider == "statutory-screen":
+                st.subheader("Statutory screening result")
+                st.write(audit.overall_summary)
+                for index, finding in enumerate(findings, 1):
+                    C.finding_card(finding, index)
+                _render_signoff(audit, tenant, user)
+                return
             C.audit_header(audit, contract)
             with st.container(border=True):
                 st.markdown("##### Executive summary")
@@ -313,10 +309,21 @@ def _render_signoff(audit: Any, tenant: Tenant, user: User) -> None:
 # ==================================================================== page: audit
 def page_audit(tenant: Tenant, user: User) -> None:
     st.header("Review a contract")
-    st.caption(
-        "Clause-level Shari'ah screening against your standards library. Findings are assistive and "
-        "require your reviewer's sign-off."
-    )
+    if st.session_state.pop("welcome", False):
+        st.success("Account created. Your workspace is ready.")
+    mode = st.radio("Review framework", ["Shari'ah standards", "Conventional contract law"], horizontal=True)
+    legal = mode == "Conventional contract law"
+    profile = None
+    if legal:
+        jurisdiction = st.selectbox("Governing law", ["England and Wales", "Other or unknown"], index=None)
+        profile = st.selectbox("Parties and contract type", english_law.PROFILES, index=None)
+        st.caption("Scope: selected liability, copyright assignment and consumer variation clauses. Check the governing law and the parties before running.")
+
+    else:
+        st.caption(
+            "Clause-level Shari'ah screening against your standards library. Findings are assistive and "
+            "require your reviewer's sign-off."
+        )
 
     tab_upload, tab_paste, tab_sample = st.tabs(["Upload a document", "Paste text", "Try the sample"])
 
@@ -336,23 +343,26 @@ def page_audit(tenant: Tenant, user: User) -> None:
             source_label = "paste"
 
     with tab_sample:
-        st.caption("A short Islamic trade facility containing the clauses this engine exists to catch.")
-        st.code(SAMPLE_CONTRACT, language=None)
-        if st.button("Load the sample", use_container_width=False):
-            st.session_state["paste-text"] = SAMPLE_CONTRACT
-            st.rerun()
+        sample = ("7.1 The supplier excludes all liability for negligence, including death or personal injury."
+                  if legal else SAMPLE_CONTRACT)
+        st.code(sample, language=None)
+        st.button("Load the sample", on_click=lambda: st.session_state.update({"paste-text": sample}))
 
-    col_a, col_b, col_c = st.columns([2, 1, 1])
-    library_id = col_b.selectbox("Library", _library_labels(tenant), key="audit-library-index", label_visibility="collapsed")
-    jurisdiction = col_c.selectbox(
-        "Jurisdiction", list(JURISDICTION_PACKS.keys()), key="audit-jurisdiction", label_visibility="collapsed"
-    )
-    col_a.caption(f"Library index {library_id} · overlay {jurisdiction}")
-
-    submitted = st.button("Run Shari'ah review", type="primary", use_container_width=True)
-
+    library = None
+    if not legal:
+        library = st.selectbox("Standards library", _library_labels(tenant))
+        jurisdiction = st.selectbox("Jurisdiction overlay", list(JURISDICTION_PACKS))
+    submitted = st.button("Run conventional review" if legal else "Run Shari'ah review",
+                          type="primary", use_container_width=True)
+    if submitted and legal and (jurisdiction != "England and Wales" or not profile):
+        st.warning("Confirm England and Wales and the party type. Other governing laws are outside this rule pack.")
+        return
     if submitted:
         try:
+            auth.require(user, "run_audit")
+            if uploaded is not None and pasted.strip():
+                st.warning("Choose one source by clearing the pasted text or removing the upload.")
+                return
             if uploaded is not None and source_label == "upload":
                 document = DocumentInput.from_bytes(uploaded.name, uploaded.getvalue(), mime_type=uploaded.type or "")
             if document is None:
@@ -368,7 +378,8 @@ def page_audit(tenant: Tenant, user: User) -> None:
                         tenant=tenant,
                         document=document,
                         user_id=user.id,
-                        library_id=_resolve_library_id(tenant, library_id),
+                        library_id=_resolve_library_id(tenant, library) if library else None,
+                        legal_profile=profile,
                         jurisdiction=jurisdiction,
                         source_label=source_label,
                         user_agent="streamlit",
@@ -382,12 +393,13 @@ def page_audit(tenant: Tenant, user: User) -> None:
             for warning in warnings:
                 st.warning(warning)
             st.session_state["active_audit"] = audit_id
+            st.session_state["active_mode"] = mode
         except Exception as exc:
             _handle_error(exc, tenant, blocker="audit_run")
             return
 
     active = st.session_state.get("active_audit")
-    if active:
+    if active and st.session_state.get("active_mode", mode) == mode:
         st.divider()
         _render_audit_result(active, tenant, user)
 

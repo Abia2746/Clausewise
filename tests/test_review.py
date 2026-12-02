@@ -1,0 +1,108 @@
+from pathlib import Path
+
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+from streamlit.testing.v1 import AppTest
+
+from clausewise import auth, english_law as law
+from clausewise.audit_engine import run_audit
+from clausewise.config import reset_settings_cache
+from clausewise.db import reset_engine
+from clausewise.providers import HeuristicProvider
+
+
+@pytest.fixture
+def ui(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str(tmp_path / "accounts.db"))
+    monkeypatch.setenv("LLM_PROVIDER", "heuristic")
+    reset_settings_cache()
+    reset_engine()
+    import streamlit as st
+    st.cache_resource.clear()
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
+    yield app
+    reset_engine()
+    reset_settings_cache()
+
+
+def signup(app, password="Example-Private-123"):
+    app.radio[0].set_value("Create account").run()
+    for widget, value in zip(app.text_input, ["Test Org", "Reviewer", "demo@example.test", password]):
+        widget.set_value(value)
+    return app.button(key="FormSubmitter:signup-Create account").click().run()
+
+
+def button(app, label):
+    return next(b for b in app.button if b.label == label)
+
+
+def test_signup_review_logout_login(ui):
+    signup(ui)
+    assert ui.success and ui.header[0].value == "Review a contract"
+    button(ui, "Load the sample").click().run()
+    button(ui, "Run Shari'ah review").click().run()
+    assert not ui.exception and any("SS-3" in x.value for x in ui.markdown)
+    ui.radio[0].set_value("Conventional contract law").run()
+    ui.selectbox[0].set_value("England and Wales")
+    ui.selectbox[1].set_value(law.SERVICES)
+    ui.text_area[0].set_value("7.1 We exclude liability for death caused by negligence.")
+    button(ui, "Run conventional review").click().run()
+    assert not ui.exception and any("CRA 2015 s.65" in x.value for x in ui.markdown)
+    button(ui, "Sign out").click().run()
+    signup(ui)
+    assert "exists" in ui.error[0].value
+    ui.radio[0].set_value("Sign in").run()
+    ui.text_input[0].set_value("demo@example.test")
+    ui.text_input[1].set_value("Example-Private-123")
+    button(ui, "Sign in").click().run()
+    assert ui.header[0].value == "Review a contract" and not ui.exception
+
+
+def test_short_password(ui):
+    signup(ui, "Short1")
+    assert "12 characters" in ui.error[0].value
+
+
+def test_storage_error(ui, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise SQLAlchemyError("private details")
+    monkeypatch.setattr(auth, "create_session", unavailable)
+    signup(ui)
+    assert "storage" in ui.error[0].value and "private" not in ui.error[0].value
+    monkeypatch.undo()
+    # Database rollback is also covered by the successful transaction test.
+
+
+@pytest.mark.parametrize("profile,clause,reference", [
+    (law.SERVICES, "We exclude liability for death caused by negligence.", "s.65"),
+    (law.SERVICES, "The duty of reasonable care and skill is excluded.", "s.57"),
+    (law.GOODS, "We disclaim satisfactory quality.", "s.31"),
+    (law.BUSINESS, "Liability for negligence is capped.", "s.2"),
+    (law.BUSINESS, "We exclude liability for breach.", "s.3"),
+    (law.BUSINESS, "The author assigns copyright to the client.", "s.90"),
+    (law.SERVICES, "We may vary the terms at any time.", "s.62"),
+    (law.SERVICES, "Nothing in this agreement excludes liability for death or personal injury caused by negligence.", None),
+    (law.BUSINESS, "The parties meet monthly.", None),
+    (law.BUSINESS, "We may vary the terms at any time.", None),
+    (law.GOODS, "The duty of reasonable care and skill is excluded.", None),
+])
+def test_local_rules(profile, clause, reference):
+    result = law.review("2.3 " + clause, profile)
+    if reference:
+        finding, = result.findings
+        assert reference in finding.standard_id and finding.clause_ref == "2.3"
+        assert clause in finding.clause_excerpt and finding.citation_ref.startswith("https://www.legislation.gov.uk/")
+    else:
+        assert not result.findings
+
+
+def test_uncertain_inputs():
+    assert law.review("", law.GOODS).status == "refused"
+    assert law.review("Part one only", law.GOODS, truncated=True).status == "refused"
+    with pytest.raises(ValueError):
+        law.review("An agreement", "unknown")
+
+
+def test_shariah_negation():
+    result = run_audit("3.1 No default interest shall accrue.", provider=HeuristicProvider())
+    assert not result.findings and result.status == "succeeded"

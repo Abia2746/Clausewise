@@ -236,6 +236,8 @@ def enforce_citations(
 ) -> list[EngineFinding]:
     for finding in findings:
         spec = resolve_standard(finding.standard_id, extra_entries)
+        if spec and extra_entries is not None and spec.standard_id not in extra_entries:
+            spec = None
         if spec is None:
             finding.standard_id = finding.standard_id or None
             finding.citation_status = "unresolved" if finding.standard_id else "uncited"
@@ -254,6 +256,12 @@ def enforce_citations(
             finding.standard_title = spec.title
             finding.citation_ref = spec.citation_ref
             finding.citation_status = "cited"
+            finding.rationale += " " + spec.requirement_summary
+            if spec.verify_status == "confirm_before_use":
+                finding.severity = Severity.REFERRED.value
+                finding.citation_status = "unverified"
+                finding.rationale += " Verify the reference against the adopted edition before relying on it."
+
     return findings
 
 
@@ -398,15 +406,17 @@ def run_audit(
     truncated: bool = False,
 ) -> AuditOutcome:
     """Execute standard pipeline."""
-    from .redaction import redact_text
-    from .standards import load_library_entries
+    from .redaction import redact
+    from .standards import STANDARD_INDEX, get_pack
 
     settings = get_settings()
-    redaction = redact_text(text) if settings.redaction_enabled else None
+    redaction = redact(text) if settings.redaction_enabled else None
     working_text = redaction.text if redaction else text
 
-    entries = load_library_entries(library_id)
-    chunks = chunk_document(working_text, target_chars=settings.chunk_target_chars)
+    rules = library_entries_by_standard_id(library_id) if library_id else STANDARD_INDEX
+    pack = get_pack(jurisdiction)
+    entries = rules.values()
+    chunks = chunk_document(working_text, target_chars=settings.chunk_target_chars) if working_text.strip() else []
 
     all_raw_findings: list[EngineFinding] = []
     total_tokens_in = 0
@@ -414,22 +424,31 @@ def run_audit(
     chunks_failed = 0
 
     for chunk in chunks:
+        if provider.name == "heuristic":
+            continue  # The local provider runs the same prescan used below.
         prompt = build_chunk_prompt(
             chunk=chunk,
             document_type=document_type,
             standards=entries,
-            jurisdiction_label=jurisdiction,
-            redaction_note=f"{redaction.redactions_count} items masked" if redaction else "",
+            jurisdiction_label=pack.label,
+            extra_requirements=pack.extra_requirements,
+            redaction_note=redaction.summary() if redaction else "",
         )
         try:
-            model_out: ModelAuditOutput = provider.analyze(SYSTEM_PROMPT, prompt)
+            response = provider.complete_json(system=SYSTEM_PROMPT, user=prompt, schema_hint="See system JSON schema")
+            total_tokens_in += response.usage.tokens_in
+            total_tokens_out += response.usage.tokens_out
+            model_out = parse_audit_output(response.data)
+            validated = []
             for raw in model_out.findings:
-                all_raw_findings.append(
+                if not raw.clause_excerpt.strip() or raw.clause_excerpt not in chunk.text:
+                    raise ValueError("Provider evidence could not be located in the extract")
+                validated.append(
                     EngineFinding(
                         clause_ref=raw.clause_ref,
                         clause_excerpt=raw.clause_excerpt,
-                        issue_type=raw.issue_type,
-                        severity=raw.severity,
+                        issue_type=coerce_issue_type(raw.issue_type)[0].value,
+                        severity=coerce_severity(raw.severity).value,
                         standard_id=raw.standard_id,
                         rationale=raw.rationale,
                         remedial_wording=raw.remedial_wording,
@@ -437,17 +456,18 @@ def run_audit(
                         detected_by="model",
                     )
                 )
+            all_raw_findings.extend(validated)
         except Exception:
             chunks_failed += 1
 
-    prescan_hits = prescan(working_text, document_type=document_type)
+    prescan_hits = prescan(working_text, active_standard_ids=rules.keys()) if rules else []
     merged = merge_prescan(all_raw_findings, prescan_hits)
     cited = enforce_citations(merged, {e.standard_id: e for e in entries})
     deduped = dedupe_findings(cited)
 
     risk_status, risk_score, counts = score_findings(deduped)
     avg_conf = (
-        round(sum(f.confidence for f in deduped) / len(deduped), 2) if deduped else 0.95
+        round(sum(f.confidence for f in deduped) / len(deduped), 2) if deduped else 0.6
     )
 
     refused, refusal_reason, refusal_msg = should_refuse(
@@ -460,7 +480,7 @@ def run_audit(
 
     return AuditOutcome(
         status="refused" if refused else "succeeded",
-        summary=refusal_msg if refused else "Contract review completed.",
+        summary=refusal_msg if refused else f"{document_type} · {pack.label}. Screened against {len(rules)} active standards. Confirm edition, applicability and transaction facts with the appointed reviewer.",
         findings=[] if refused else deduped,
         risk_status="High" if refused else risk_status,
         risk_score=100.0 if refused else risk_score,
@@ -470,6 +490,7 @@ def run_audit(
         chunks_total=len(chunks),
         chunks_failed=chunks_failed,
         provider=provider.name,
-        model=settings.active_model,
-        redaction_note=f"{redaction.redactions_count} items masked" if redaction else "",
+        model=getattr(provider, "model", settings.active_model),
+        usage=ProviderUsage(tokens_in=total_tokens_in, tokens_out=total_tokens_out),
+        redaction_note=redaction.summary() if redaction else "",
     )

@@ -1,0 +1,91 @@
+"""Local issue spotting for selected liability terms in England and Wales."""
+import re
+from dataclasses import dataclass
+
+from .audit_engine import AuditOutcome, EngineFinding, score_findings
+from .redaction import redact
+from .standards import clause_ref_at
+
+GOODS = "Trader supplying goods to a consumer"
+SERVICES = "Trader supplying services to a consumer"
+BUSINESS = "Business-to-business supply"
+PROFILES = (GOODS, SERVICES, BUSINESS)
+
+
+@dataclass(frozen=True)
+class Rule:
+    profiles: tuple
+    reference: str
+    path: str
+    subject: str
+    test: str
+    action: str
+    requires_limit: bool = True
+
+
+RULES = (
+    Rule((GOODS, SERVICES), "CRA 2015 s.65(1)", "2015/15/section/65",
+         r"death|personal injury", "A trader cannot exclude or restrict liability for death or personal injury resulting from negligence. Confirm causation and check section 66 exceptions.",
+         "Preserve liability for death or personal injury resulting from negligence in every applicable cap and exclusion."),
+    Rule((SERVICES,), "CRA 2015 s.57(1)", "2015/15/section/57",
+         r"reasonable (?:care and skill|skill and care)", "Section 57(1) prevents exclusion of the section 49 service duty. For a monetary restriction assess section 57(3) separately.",
+         "Preserve the obligation to perform services with reasonable care and skill and check the remedies language."),
+    Rule((GOODS,), "CRA 2015 s.31(1)", "2015/15/section/31",
+         r"satisfactory quality|fit(?:ness)? for (?:a |any |their )?(?:particular )?purpose|as described",
+         "Check whether this wording restricts liability for the statutory goods requirements, including quality, fitness or description. Identify which requirement the facts engage.",
+         "Remove any exclusion of the applicable statutory goods rights from the warranty and remedies clauses."),
+    Rule((BUSINESS,), "UCTA 1977 s.2", "1977/50/section/2",
+         r"negligen(?:ce|t)", "Check business liability and statutory scope. Section 2(1) bars exclusions for death or personal injury from negligence. For other loss, section 2(2) requires reasonableness.",
+         "Carve out death and personal injury caused by negligence. Assess any remaining cap against section 11, including resources and insurance where relevant."),
+    Rule((BUSINESS,), "UCTA 1977 s.3", "1977/50/section/3",
+         r"breach|non.performance|different performance", "Establish whether one party dealt on the other's written standard terms. If so, test the relevant exclusion or claimed right of non-performance against reasonableness.",
+         "Identify the standard terms, negotiation history and commercial reasons for the allocation before proposing a narrower remedy."),
+    Rule(PROFILES, "CDPA 1988 s.90(3)", "1988/48/section/90",
+         r"assign\w*.{0,100}copyright|copyright.{0,100}assign\w*",
+         "An assignment of copyright must be in writing and signed by or on behalf of the assignor. The assignment wording alone cannot establish execution or title.",
+         "Check the executed signature page, identify the rights owner and distinguish an assignment from a licence.", False),
+    Rule((GOODS, SERVICES), "CRA 2015 s.62 and Sch.2 para.11", "2015/15/schedule/2/paragraph/11",
+         r"(?:vary|amend|change|alter).{0,70}(?:at any time|sole discretion|without (?:notice|reason)|unilaterally)",
+         "A unilateral variation may raise a fairness issue. Check for a valid reason specified in the agreement, the Schedule 2 qualifications, and the section 62 good-faith and significant-imbalance test.",
+         "Specify objective reasons, limit the scope of changes and check notice and cancellation rights in the linked terms.", False),
+)
+
+LIMIT = re.compile(r"\b(exclud\w*|except\w*|limit\w*|restrict\w*|disclaim\w*|waiv\w*|cap(?:ped)?|no liability|not (?:be )?liable|no warranty|without liability)\b", re.I)
+
+
+def review(text: str, profile: str, truncated: bool = False) -> AuditOutcome:
+    if profile not in PROFILES:
+        raise ValueError("Select a supported contract and party type.")
+    result = redact(text)
+    outcome = AuditOutcome(status="succeeded", provider="statutory-screen", model="EW-contract-v1",
+                           risk_status="Unassessed", redaction_note=result.summary(),
+                           review_reason="Check definitions, cross-references, exceptions and the full agreement with a qualified reviewer.")
+    if truncated or not result.text.strip():
+        outcome.status = "refused"
+        outcome.refusal_reason = "incomplete_text"
+        outcome.summary = "A complete readable agreement is needed."
+        return outcome
+    # Only clear a narrowly worded preservation, and keep qualified carve-outs
+    # visible for review (a following qualification may reverse their effect).
+    for segment in re.finditer(r"[^\n]+", result.text):
+        for sentence in re.finditer(r".+?(?:[.!?](?=\s+[A-Z]|$)|$)", segment.group()):
+            clause = sentence.group().strip()
+            preserved = re.match(r"^(?:[0-9.]+\s+)?nothing (?:in this (?:contract|agreement) )?(?:shall )?(?:exclude|limit)s?(?: or (?:exclude|limit)s?)? (?:our |the supplier.s )?liability for death or personal injury (?:caused by|resulting from) (?:our |the supplier.s )?negligence[.]?$", clause, re.I)
+            if preserved:
+                continue
+            for rule in RULES:
+                if rule.requires_limit and not LIMIT.search(clause):
+                    continue
+                if profile not in rule.profiles or not re.search(rule.subject, clause, re.I):
+                    continue
+                outcome.findings.append(EngineFinding(
+                    clause_ref=clause_ref_at(result.text, segment.start() + sentence.start()) or f"text offset {segment.start() + sentence.start()}",
+                    clause_excerpt=clause, issue_type="Statutory review", severity="advisory",
+                    standard_id=rule.reference, standard_title="England and Wales",
+                    citation_ref="https://www.legislation.gov.uk/ukpga/" + rule.path,
+                    citation_status="cited", rationale=("Check whether the term excludes liability or preserves it. " if rule.requires_limit else "") + rule.test,
+                    remedial_wording=rule.action, detected_by="rule"))
+    _, _, outcome.counts = score_findings(outcome.findings)
+    outcome.summary = (f"England and Wales · {profile}. {len(outcome.findings)} clause/rule pairs for human assessment. "
+                       "This screen checks selected liability, copyright assignment and consumer variation wording. Other clauses, omissions and enforceability require separate review.")
+    return outcome

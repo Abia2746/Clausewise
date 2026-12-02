@@ -611,7 +611,7 @@ def prescan(text: str, active_standard_ids: Optional[Iterable[str]] = None) -> l
     2. Demo mode. With no API key the product still produces real, citable
     findings — which is what makes a free-tier or offline sales demo work.
     """
-    permitted = set(active_standard_ids) if active_standard_ids else None
+    permitted = set(active_standard_ids) if active_standard_ids is not None else None
     hits: list[PreScanHit] = []
     seen: set[tuple[str, str]] = set()
 
@@ -623,6 +623,13 @@ def prescan(text: str, active_standard_ids: Optional[Iterable[str]] = None) -> l
             if compiled is None:
                 continue
             for match in compiled.finditer(text):
+                # Do not flag an expressly prohibited charge as an obligation to pay.
+                prefix = text[max(0, match.start() - 80):match.start()]
+                suffix = text[match.end():match.end() + 80]
+                if re.search(r"\b(?:no|never (?:charge|apply)|(?:shall|will|must) not (?:charge|apply|accrue))\s+$", prefix, re.I):
+                    continue
+                if re.match(r"\s+(?:shall not|will not|must not) (?:accrue|apply|be charged)\b", suffix, re.I):
+                    continue
                 excerpt = _excerpt(text, match.start(), match.end())
                 dedupe_key = (spec.standard_id, excerpt[:80])
                 if dedupe_key in seen:
